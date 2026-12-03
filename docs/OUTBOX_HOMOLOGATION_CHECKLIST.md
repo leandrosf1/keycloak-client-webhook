@@ -1,6 +1,6 @@
 # Oracle Outbox — homologation checklist (NOT production instructions)
 
-**Status:** Four operator-observed homologation scenarios succeeded on 2026-11-27 (Keycloak 26.8.2 / Oracle 19c / eSegTrab): normal ROLE_REVOKED delivery, receiver-outage retry, recovery after restarting Keycloak with an event pending, and fail-closed rollback when Outbox INSERT privilege is revoked. Multi-node concurrency, rollback in other administrative paths and uninstall scenarios remain unverified. The feature defaults to OFF; do not enable on production. Owner approval is required before merge and again before deployment.
+**Status:** Single-node homologation scenarios succeeded on 2026-11-27 (Keycloak 26.8.2 / Oracle 19c / eSegTrab), including normal delivery, receiver-outage retry, recovery after restarting Keycloak with an event pending, and fail-closed rollback when Outbox INSERT privilege is revoked. **Cross-node failover FAILED in the operator's 2026-12-03 test**: Linux did not deliver a pending event after Windows stopped; Windows later completed delivery when restarted. Multi-node concurrency, rollback in other administrative paths and uninstall scenarios remain unverified. The feature defaults to OFF; do not enable on production. Owner approval is required before merge and again before deployment.
 
 ## Prerequisites
 
@@ -135,7 +135,17 @@ Watch for the new warning `ownership changed` and compare it with the receiver's
 - Operator attributed this successful processing to the Windows node. No Linux-side claim/delivery for this specific event has been shown.
 - This confirms normal delivery *with two nodes present*, but it **does not demonstrate an actual simultaneous claim race**, failover to the Linux worker, stale-worker acknowledgement rejection or receiver idempotency under duplicate calls.
 
-**Next controlled evidence:** Create a test event while the recipient is unavailable, confirm `PENDING`, stop Windows Keycloak (without touching native database tables), bring the test recipient back, and observe the Linux Keycloak worker claim and deliver the *same* `EVENT_ID` as it becomes due. Run only in isolated homologation and keep the Windows node down until `DELIVERED` is confirmed. This tests cross-node recovery rather than a simultaneous race.
+### Cross-node failover test failed — operator-reported, 2026-12-03
+
+- Environment: Windows and Linux Keycloak 26.8.2, same provider/build/configuration and Oracle database according to the operator.
+- Test setup: eSegTrab receiver stopped; a monitored role was revoked while both nodes were active; Outbox event remained `PENDING`. Windows Keycloak was stopped and the receiver was restarted.
+- **Observed:** Linux Keycloak did not deliver the event while Windows was stopped. The Outbox row remained `PENDING`. Once Windows Keycloak was restarted, delivery occurred and the eSegTrab profile was closed.
+- **Result:** FAIL for cross-node recovery. Previous successful deliveries do not establish HA/cluster-ready dispatch.
+- **Not yet determined:** whether Linux worker started, whether it queried the correct Oracle service/schema, whether SQL polling/claim failed, whether the row was already due, or whether Linux failed to reach/sign/send to the receiver. No Linux worker log and no before/after `ATTEMPT_COUNT` evidence were supplied.
+- **Diagnostic next step:** On a controlled repeat, capture Linux startup `Client Webhook Outbox ENABLED` and its `Outbox polling failed` / `Outbox retry scheduled` / `Outbox delivered` logs; compare `ATTEMPT_COUNT`, `LAST_ERROR`, `NEXT_ATTEMPT_AT`, `SYSTIMESTAMP`, `STATUS`, `LOCK_OWNER`, and `LOCK_UNTIL` while Windows is down, after the event is due. Do not change the JAR or Oracle data until this evidence separates polling failure from sender failure.
+- No production activation or PR merge is permitted based on the current HA results.
+
+**Next controlled evidence:** Diagnose the Linux worker using its runtime logs and read-only Oracle state. Do not treat cluster discovery as proof that the application-local Outbox scheduler is running on Linux.
 
 ## SQL schema consistency preflight (required before enabling)
 
