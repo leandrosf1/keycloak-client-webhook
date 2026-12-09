@@ -1,6 +1,6 @@
 # Persistent Webhook Outbox — implementation contract (draft)
 
-Status: **DESIGN / NOT DEPLOYED**. Target: Oracle 19c (schema `KEYCLOAK`), Keycloak 26.7.4 and 26.8.2. This document does not activate the Outbox.
+Status: **EXPERIMENTAL / NOT DEPLOYED TO PRODUCTION**. HTTP 404 retry implementation is added on the feature branch but requires a manual additive Oracle migration and end-to-end homologation before deployment. Target: Oracle 19c (schema `KEYCLOAK`), Keycloak 26.7.4 and 26.8.2. This document does not activate the Outbox.
 
 ## Non-negotiable boundaries
 
@@ -28,10 +28,20 @@ Neither policy should be silently assumed for production. Native LOGIN/MFA event
 4. Delivery is **at-least-once**, not exactly-once. The recipient must deduplicate by event ID and must remain idempotent. A worker can complete the remote HTTP operation after its lease expires; a second worker may then deliver the same `EVENT_ID`. Never interpret a committed claim as exactly-once delivery.
 5. Acknowledgement and retry/failure transitions require the **event ID, current owner and exact attempt count**, preventing completion by a previously leased worker after a newer claim. When a final update affects zero rows, log lost ownership rather than claiming the Outbox was delivered.
 6. A 120-second lease currently exceeds the 60-second maximum HTTP request timeout, but this does not guarantee the entire signing/transaction/HTTP flow will always complete before lease expiry. Validate under slow Oracle connections, overloaded nodes and process pauses.
-5. HTTP 2xx acknowledges delivery; temporary errors (408, 429, 5xx, timeouts) are retried with bounded backoff; permanent errors have an explicit terminal/review status.
-6. A destination/configuration change must have defined semantics for events already queued. The initial design snapshots endpoint and delivery settings, and documents the consequences.
-7. Workers use bounded batches, polling and network timeouts. No worker is started when the feature is disabled. No SQL is executed against the Outbox in disabled mode.
-8. Outbound destinations need HTTPS in production and egress/DNS restrictions. Never write JWTs or sensitive event payloads to logs.
+9. HTTP 2xx acknowledges delivery; temporary errors (408, 429, 5xx, timeouts) retain their existing backoff; permanent errors have an explicit terminal/review status.
+10. A destination/configuration change must have defined semantics for events already queued. The initial design snapshots endpoint and delivery settings, and documents the consequences.
+11. Workers use bounded batches, polling and network timeouts. No worker is started when the feature is disabled. No SQL is executed against the Outbox in disabled mode.
+12. Outbound destinations need HTTPS in production and egress/DNS restrictions. Never write JWTs or sensitive event payloads to logs.
+
+## Approved bounded HTTP 404 retry policy (experimental; not yet homologated)
+
+- The existing per-client **Tentativas por ciclo** setting permits 1..5, with default 3. A new per-client **Ciclos maximos para HTTP 404** field permits 1..3, with default 3. The fixed 404 retry window is 30 minutes; it is not editable in the Admin Console. The first limit reached (consecutive 404 responses or 30 minutes since the first 404) ends the event in `FAILED`.
+- Only **consecutive HTTP 404 responses** count against the 404 threshold. The SQL worker resets both `HTTP_404_STREAK` and `HTTP_404_FIRST_AT` when scheduling a non-404 retry. A response 2xx finishes `DELIVERED`; 401/403 continue to be immediate `FAILED`. The existing policy for 408/429/5xx remains unchanged, including its currently unbounded total retry lifetime; a separate limit for these errors still needs an explicit decision.
+- A new Outbox event snapshots `HTTP_404_MAX_CYCLES` on insertion. The new table columns `HTTP_404_STREAK` and `HTTP_404_FIRST_AT` persist the consecutive streak and first-response timestamp across restarts and worker handover. Existing Outbox records default to `HTTP_404_MAX_CYCLES=0` and keep their previous terminal-404 behavior. Do not backfill old records to enable retries.
+- After the final allowed 404, mark `FAILED`, `LAST_HTTP_STATUS=404`, `LAST_ERROR=HTTP_404_RETRY_EXHAUSTED`. When a pending 404 reaches the 30-minute deadline, the next worker claim closes it as `FAILED` with `LAST_ERROR=HTTP_404_WINDOW_EXPIRED`, without an extra HTTP call. A capped `NEXT_ATTEMPT_AT` ensures the worker wakes near the deadline; actual execution may lag the polling interval or node outage.
+- **Release dependency:** apply `sql/2026-12-09__kcw_webhook_outbox_http404_policy.sql` manually to the same Oracle 19c instance/schema used by Keycloak *before* installing this JAR. Running new SQL against the old 21-column Outbox would fail and may block monitored role operations. The JAR performs **no DDL**.
+- No manual update of `FAILED` rows is supported as a replay policy; an audited requeue mechanism is a separate work item.
+- This design must pass unit and actual Oracle 19c end-to-end tests, especially 404 undeploy/redeploy, mixed 404/503/404, 401/403, time window expiry, concurrency and claim fencing. CI alone is not sufficient.
 
 ## Tests required before merge
 
