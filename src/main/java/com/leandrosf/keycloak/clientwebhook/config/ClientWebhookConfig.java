@@ -19,6 +19,7 @@ public final class ClientWebhookConfig {
     private final Set<String> roles;
     private final int timeoutMs;
     private final int maxAttempts;
+    private final int http404MaxCycles;
 
     public ClientWebhookConfig(
             String componentId,
@@ -29,6 +30,20 @@ public final class ClientWebhookConfig {
             Set<String> roles,
             int timeoutMs,
             int maxAttempts) {
+        this(componentId, clientId, enabled, url, events, roles, timeoutMs, maxAttempts,
+                ClientWebhookConfigKeys.DEFAULT_HTTP_404_MAX_CYCLES);
+    }
+
+    public ClientWebhookConfig(
+            String componentId,
+            String clientId,
+            boolean enabled,
+            URI url,
+            Set<WebhookEventType> events,
+            Set<String> roles,
+            int timeoutMs,
+            int maxAttempts,
+            int http404MaxCycles) {
         this.componentId = componentId;
         this.clientId = clientId;
         this.enabled = enabled;
@@ -37,6 +52,7 @@ public final class ClientWebhookConfig {
         this.roles = Collections.unmodifiableSet(new LinkedHashSet<>(roles));
         this.timeoutMs = timeoutMs;
         this.maxAttempts = maxAttempts;
+        this.http404MaxCycles = http404MaxCycles;
     }
 
     public static ClientWebhookConfig from(ComponentModel model) {
@@ -58,7 +74,9 @@ public final class ClientWebhookConfig {
                 events,
                 roles,
                 model.get(ClientWebhookConfigKeys.TIMEOUT_MS, ClientWebhookConfigKeys.DEFAULT_TIMEOUT_MS),
-                model.get(ClientWebhookConfigKeys.MAX_ATTEMPTS, ClientWebhookConfigKeys.DEFAULT_MAX_ATTEMPTS));
+                model.get(ClientWebhookConfigKeys.MAX_ATTEMPTS, ClientWebhookConfigKeys.DEFAULT_MAX_ATTEMPTS),
+                model.get(ClientWebhookConfigKeys.HTTP_404_MAX_CYCLES,
+                        ClientWebhookConfigKeys.DEFAULT_HTTP_404_MAX_CYCLES));
     }
 
     private static Set<WebhookEventType> readEvents(ComponentModel model) {
@@ -133,6 +151,10 @@ public final class ClientWebhookConfig {
 
     public int maxAttempts() {
         return maxAttempts;
+    }
+
+    public int http404MaxCycles() {
+        return http404MaxCycles;
     }
 
     private static String trimToNull(String value) {
