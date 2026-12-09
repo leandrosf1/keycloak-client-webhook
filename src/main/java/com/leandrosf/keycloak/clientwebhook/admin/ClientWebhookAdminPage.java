@@ -90,10 +90,17 @@ public final class ClientWebhookAdminPage implements UiPageProvider, UiPageProvi
                     .add()
                 .property()
                     .name(ClientWebhookConfigKeys.MAX_ATTEMPTS)
-                    .label("Tentativas")
-                    .helpText("Quantidade maxima de tentativas para timeout, HTTP 408, 429 ou 5xx.")
+                    .label("Tentativas por ciclo")
+                    .helpText("Tentativas por ciclo na Outbox (1 a 5). Timeout, HTTP 408, 429 e 5xx continuam com a politica de retentativas existente.")
                     .type(ProviderConfigProperty.INTEGER_TYPE)
                     .defaultValue(ClientWebhookConfigKeys.DEFAULT_MAX_ATTEMPTS)
+                    .add()
+                .property()
+                    .name(ClientWebhookConfigKeys.HTTP_404_MAX_CYCLES)
+                    .label("Ciclos maximos para HTTP 404")
+                    .helpText("1 a 3 ciclos consecutivos de HTTP 404 antes de FAILED; ate 30 minutos, limite fixo. A regra vale para novos eventos da Outbox.")
+                    .type(ProviderConfigProperty.INTEGER_TYPE)
+                    .defaultValue(ClientWebhookConfigKeys.DEFAULT_HTTP_404_MAX_CYCLES)
                     .add()
                 .build();
     }
@@ -156,6 +163,15 @@ public final class ClientWebhookAdminPage implements UiPageProvider, UiPageProvi
                             + " e "
                             + ClientWebhookConfigKeys.MAX_ALLOWED_ATTEMPTS
                             + ".");
+        }
+
+        int cycles404 = model.get(ClientWebhookConfigKeys.HTTP_404_MAX_CYCLES,
+                ClientWebhookConfigKeys.DEFAULT_HTTP_404_MAX_CYCLES);
+        if (cycles404 < ClientWebhookConfigKeys.MIN_HTTP_404_MAX_CYCLES
+                || cycles404 > ClientWebhookConfigKeys.MAX_HTTP_404_MAX_CYCLES) {
+            throw new ComponentValidationException("Ciclos maximos para HTTP 404 devem estar entre "
+                    + ClientWebhookConfigKeys.MIN_HTTP_404_MAX_CYCLES + " e "
+                    + ClientWebhookConfigKeys.MAX_HTTP_404_MAX_CYCLES + ".");
         }
     }
 
