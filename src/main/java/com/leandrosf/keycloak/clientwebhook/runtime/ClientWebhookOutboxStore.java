@@ -15,7 +15,9 @@ public interface ClientWebhookOutboxStore {
 
     record ClaimedEvent(String eventId, String realmId, String realmName,
                         String clientId, String endpointUrl, int timeoutMs,
-                        int maxAttemptsPerCycle, int attemptCount, String payloadJson) {}
+                        int maxAttemptsPerCycle, int attemptCount, String payloadJson,
+                        int http404MaxCycles, int priorConsecutive404,
+                        boolean http404WindowExpired) {}
 
     void append(KeycloakSession session, String realmId, ClientWebhookConfig config,
                 ClientWebhookPayload payload, String issuer);
