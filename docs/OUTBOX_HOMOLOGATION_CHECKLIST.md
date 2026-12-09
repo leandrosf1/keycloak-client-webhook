@@ -1,6 +1,6 @@
 # Oracle Outbox — homologation checklist (NOT production instructions)
 
-**Status:** Single-node homologation scenarios succeeded on 2026-11-27 (Keycloak 26.8.2 / Oracle 19c / eSegTrab), including normal delivery, receiver-outage retry, recovery after restarting Keycloak with an event pending, and fail-closed rollback when Outbox INSERT privilege is revoked. **Cross-node failover FAILED in the operator's 2026-12-03 test**: Linux did not deliver a pending event after Windows stopped; Windows later completed delivery when restarted. Multi-node concurrency, rollback in other administrative paths and uninstall scenarios remain unverified. The feature defaults to OFF; do not enable on production. Owner approval is required before merge and again before deployment.
+**Status:** Single-node homologation scenarios succeeded on 2026-11-27 (Keycloak 26.8.2 / Oracle 19c / eSegTrab), including normal delivery, receiver-outage retry, recovery after restarting Keycloak with an event pending, and fail-closed rollback when Outbox INSERT privilege is revoked. **Cross-node failover initially FAILED on 2026-12-03 but PASSED on repeat on 2026-12-09**, after Linux HTTPS endpoint corrections: Windows queued a pending event while the receiver was down, Windows was stopped, and Linux delivered it after receiver recovery. Actual simultaneous claims, expired PROCESSING-lease reclamation, rollback in other administrative paths and uninstall remain unverified. The feature defaults to OFF; do not enable on production. Owner approval is required before merge and again before deployment.
 
 ## Prerequisites
 
@@ -148,7 +148,15 @@ Watch for the new warning `ownership changed` and compare it with the receiver's
 - **Diagnostic next step:** On a controlled repeat, capture Linux startup `Client Webhook Outbox ENABLED` and its `Outbox polling failed` / `Outbox retry scheduled` / `Outbox delivered` logs; compare `ATTEMPT_COUNT`, `LAST_ERROR`, `NEXT_ATTEMPT_AT`, `SYSTIMESTAMP`, `STATUS`, `LOCK_OWNER`, and `LOCK_UNTIL` while Windows is down, after the event is due. Do not change the JAR or Oracle data until this evidence separates polling failure from sender failure.
 - No production activation or PR merge is permitted based on the current HA results.
 
-**Next controlled evidence:** Diagnose the Linux worker using its runtime logs and read-only Oracle state. Do not treat cluster discovery as proof that the application-local Outbox scheduler is running on Linux.
+### Cross-node PENDING recovery PASS — operator-reported, 2026-12-09
+
+- Operator moved the eSegTrab receiver to HTTPS, corrected the configured endpoint URI, and reported a successful Linux-originated webhook delivery. A previous incorrect endpoint yielded `STATUS=FAILED`, `LAST_ERROR=PERMANENT_HTTP_STATUS`, `LAST_HTTP_STATUS=401`; the HTTP 401 was associated with the earlier URI, not Oracle persistence.
+- For the takeover test, both Keycloak nodes used the shared Oracle Outbox. The receiver was stopped; a role event was generated from Windows and persisted for retry. Windows Keycloak was then stopped, eSegTrab restored, and Linux successfully completed processing without Windows restarting.
+- **Result: PASS for recovery of an event queued by one node and delivered by the other.** Operator explicitly confirmed the Linux completion. The final SQL values (`STATUS`, `ATTEMPT_COUNT`, `LAST_HTTP_STATUS`, stable `EVENT_ID`) and receiver event-count evidence were not independently supplied for this run; retain as follow-up evidence, not assumed facts.
+- This supersedes the earlier failover test's outcome for the corrected environment, while preserving the previous failure as diagnostic history.
+- **Still untested:** true concurrent claim race, `PROCESSING` owner crash and expired lease recovery, stale completion fencing under race, receiver idempotency under duplicate HTTP and event ordering.
+
+**Next controlled evidence:** Verify final SQL state and receiver logs for the successful cross-node test, then execute an isolated race test with both workers competing for due Outbox entries. Use separate tests for a worker crash while the event remains `PROCESSING` and for stale-worker ownership fencing.
 
 ## SQL schema consistency preflight (required before enabling)
 
