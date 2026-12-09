@@ -182,6 +182,18 @@ The branch now contains the listener integration, transactional Oracle store, wo
 
 See [Outbox implementation contract](docs/OUTBOX_IMPLEMENTATION_CONTRACT.md). Follow the [Oracle 19c homologation checklist](docs/OUTBOX_HOMOLOGATION_CHECKLIST.md) before any release decision.
 
+### OUTBOX-RETRY.1 — bounded HTTP 404 retry (experimental)
+
+Newly queued administrative Outbox events can retry HTTP 404 responses, useful when the JBoss receiver WAR is temporarily undeployed while its HTTPS host still responds.
+
+- **Tentativas por ciclo**: 1..5, default 3 (existing field).
+- **Ciclos maximos para HTTP 404**: 1..3, default 3 (new field).
+- **Fixed HTTP 404 retry window**: 30 minutes from the first 404 response, whichever limit is reached first. With the default 3 x 3, the ninth consecutive 404 marks `FAILED` (approximately 17m15s with the existing backoff, plus polling/network time).
+- A 2xx response delivers successfully; 401/403 remain terminal; 408/429/5xx keep the existing retry behavior, which is not yet time-bounded globally. An intervening non-404 retry resets the 404 streak/window.
+- New events snapshot their 404 cycle limit in the Oracle Outbox. Pre-existing rows retain terminal 404 handling. An automatic replay of a previously `FAILED` event is **not** available.
+- **Mandatory manual migration before installing the updated JAR:** `sql/2026-12-09__kcw_webhook_outbox_http404_policy.sql`, adding `HTTP_404_MAX_CYCLES`, `HTTP_404_STREAK` and `HTTP_404_FIRST_AT` only to the provider-owned Outbox table. The JAR does not alter the database.
+- **Not approved for production.** The migration, Oracle SQL, time window, mixed HTTP responses, the JBoss undeploy/redeploy scenario and dual-node concurrency require further homologation. Do not use the new JAR with the unmigrated schema.
+
 ### Experimental configuration and support boundary
 
 The feature is **disabled by default**. For a controlled homologation deployment only, the SPI options are:
