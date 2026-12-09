@@ -158,6 +158,17 @@ Watch for the new warning `ownership changed` and compare it with the receiver's
 
 **Next controlled evidence:** Verify final SQL state and receiver logs for the successful cross-node test, then execute an isolated race test with both workers competing for due Outbox entries. Use separate tests for a worker crash while the event remains `PROCESSING` and for stale-worker ownership fencing.
 
+### Multi-node batch delivery: four events, receiver URI mismatch — operator-reported, 2026-12-09
+
+- With the eSegTrab HTTPS receiver stopped, the operator revoked roles for two test accounts via Linux Keycloak and two via Windows Keycloak; all four event records were observed as `PENDING` in the shared Oracle Outbox.
+- When the receiver restarted, the two events originating on Linux were handled and the access profiles ended. The two events originating on Windows received HTTP `404` and were marked `FAILED` with `LAST_ERROR=PERMANENT_HTTP_STATUS`.
+- Operator reports that eSegTrab had been configured to expect a URI associated with Linux, not the URI associated with Windows. The **kind of URI (webhook destination versus JWT issuer)** was not established by evidence; verify `ENDPOINT_URL` and the snapshotted `issuer` inside `PAYLOAD_JSON` before diagnosing the 404.
+- After updating eSegTrab configuration to accept the Windows-associated URI, the operator **manually changed both FAILED records back to PENDING** and observed successful eventual completion of the remaining two access terminations.
+- **Result:** all four administrative changes ultimately propagated, but the first end-to-end attempt was **not clean** due to receiver configuration mismatch; the reprocessing of HTTP 404 is an **operator-driven recovery test**, *not* evidence of an automatic retry of permanent failures. This test also does **not** prove two workers claimed the same event concurrently, nor which node delivered each event: the node that created a row is not necessarily the delivery worker.
+- **Safety:** SQL status editing bypasses application state transition and claim fencing; do not use as a supported replay procedure or production runbook. Provide a reviewed, ownership-safe requeue/reconciliation mechanism before production.
+- **Issuer investigation:** `WebhookJwtSigner.issuer()` captures the request's FRONTEND realm issuer into the persisted event snapshot. `ClientWebhookOutboxWorker` reuses that issuer regardless of delivery node. Both Keycloak instances representing the same realm should be configured to publish the intended canonical issuer; do not relax JWT issuer verification to accept arbitrary hosts.
+- Further evidence required: all four final row states with HTTP status and cleared locks; both nodes' delivery logs with event IDs (redacted externally); eSegTrab deduplication records; precise receiver rejection origin (proxy/servlet/JWT validation), and actual parallel claim instrumentation.
+
 ## SQL schema consistency preflight (required before enabling)
 
 The initial table and database service must match the Oracle adapter. In this homologation environment the operator confirmed that all 21 expected columns exist, and one delivery completed. **Every new environment must independently verify schema and database-service alignment before activation.** A Maven build does not validate SQL table structure.
