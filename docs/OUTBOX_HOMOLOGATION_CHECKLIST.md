@@ -178,6 +178,25 @@ Watch for the new warning `ownership changed` and compare it with the receiver's
 - A previously failed event will **not** be picked up automatically by the present worker after redeploy. Define audited, ownership-safe requeue/reconciliation before production; avoid manual SQL changes as an operating procedure.
 - **Evidence status:** observed 404 mapping and state transition, **not yet tested:** re-deploy followed by automated successful recovery, because current code deliberately does not retry 404.
 
+### OUTBOX-RETRY.1: approved bounded HTTP 404 retry — pending homologation
+
+- Change approved by owner on 2026-12-09: 1..5 attempts per cycle (default 3); 1..3 maximum consecutive HTTP 404 cycles (default 3); fixed, non-editable 30-minute cap from the first 404.
+- Feature-branch code and additive SQL migration prepared; **do not deploy the new JAR until the Oracle schema migration has been reviewed and applied in homologation**. Migration is `sql/2026-12-09__kcw_webhook_outbox_http404_policy.sql`.
+- New rows capture their configured maximum 404 cycles. Legacy rows have `HTTP_404_MAX_CYCLES=0` and retain immediate 404 FAILED behavior.
+- Before testing, verify all three new columns exist (`HTTP_404_MAX_CYCLES`, `HTTP_404_STREAK`, `HTTP_404_FIRST_AT`), that both Keycloak nodes share the migrated database and that both receivers accept the intended issuers.
+- [ ] Run unit checks on KC 26.7.4 and 26.8.2 and capture Actions results.
+- [ ] 404 from temporary JBoss WAR undeploy then redeploy: event remains PENDING for early 404s, becomes DELIVERED after redeploy, same EVENT_ID, updated JWT.
+- [ ] Repeated 404 with 3 attempts x 3 cycles: only 9 HTTP 404 responses, then FAILED with HTTP_404_RETRY_EXHAUSTED, no subsequent send.
+- [ ] 5 attempts x 3 cycles reaches the fixed 30-minute cap if earlier than 15th 404; no more outbound POST after expiration.
+- [ ] Mixed 404 -> 503 -> 404: 404 streak resets and next 404 begins a fresh window; general 503 retries remain unchanged.
+- [ ] 401, 403, 400 remain terminal; 408, 429, 5xx and network errors retain prior backoff; 2xx delivers immediately.
+- [ ] Two nodes compete for a 404 retry; exactly one active claim at a time, no missed deadline or duplicate business effect.
+- [ ] Existing Outbox rows created before migration retain previous 404 behavior.
+- [ ] No alterations to native Keycloak tables; manual migration applied only to provider-owned table.
+- [ ] Verify UI rejects HTTP 404 cycle values 0, 4, 1000 and attempts outside 1..5. Missing config uses default.
+- [ ] Review new SQL semantics on real Oracle 19c and confirm rollback/ownership fencing.
+- [ ] Keep PR draft and production blocked until all gates pass.
+
 ## SQL schema consistency preflight (required before enabling)
 
 The initial table and database service must match the Oracle adapter. In this homologation environment the operator confirmed that all 21 expected columns exist, and one delivery completed. **Every new environment must independently verify schema and database-service alignment before activation.** A Maven build does not validate SQL table structure.
