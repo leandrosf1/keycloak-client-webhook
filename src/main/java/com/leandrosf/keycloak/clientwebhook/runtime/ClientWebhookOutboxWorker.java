@@ -98,6 +98,10 @@ public final class ClientWebhookOutboxWorker implements AutoCloseable {
             markFailed(e, owner, null, "INVALID_STORED_EVENT");
             return;
         }
+        if (e.http404WindowExpired() && e.priorConsecutive404() > 0) {
+            markFailed(e, owner, 404, "HTTP_404_WINDOW_EXPIRED");
+            return;
+        }
         try {
             String jwt = tx(session -> {
                 RealmModel realm = session.realms().getRealm(e.realmId());
@@ -117,6 +121,12 @@ public final class ClientWebhookOutboxWorker implements AutoCloseable {
                     LOG.warnf("Outbox delivery acknowledged remotely but ownership changed: eventId=%s attempt=%d; "
                             + "receiver must deduplicate retries", e.eventId(), e.attemptCount());
                 }
+            } else if (status == 404 && ClientWebhookOutboxRetryPolicy.retry404(
+                    e.priorConsecutive404(), e.maxAttemptsPerCycle(),
+                    e.http404MaxCycles(), e.http404WindowExpired())) {
+                markRetry(e, owner, 404, "RETRYABLE_HTTP_404");
+            } else if (status == 404 && e.http404MaxCycles() > 0) {
+                markFailed(e, owner, 404, "HTTP_404_RETRY_EXHAUSTED");
             } else if (ClientWebhookOutboxHttpSender.isRetryable(status)) {
                 markRetry(e, owner, status, "RETRYABLE_HTTP_STATUS");
             } else {
