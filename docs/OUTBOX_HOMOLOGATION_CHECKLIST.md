@@ -1,0 +1,263 @@
+# Oracle Outbox — homologation checklist (NOT production instructions)
+
+**Status:** Single-node homologation scenarios succeeded on 2026-11-27 (Keycloak 26.8.2 / Oracle 19c / eSegTrab), including normal delivery, receiver-outage retry, recovery after restarting Keycloak with an event pending, and fail-closed rollback when Outbox INSERT privilege is revoked. **Cross-node failover initially FAILED on 2026-12-03 but PASSED on repeat on 2026-12-09**, after Linux HTTPS endpoint corrections: Windows queued a pending event while the receiver was down, Windows was stopped, and Linux delivered it after receiver recovery. Actual simultaneous claims, expired PROCESSING-lease reclamation, rollback in other administrative paths and uninstall remain unverified. The feature defaults to OFF; do not enable on production. Owner approval is required before merge and again before deployment.
+
+## Prerequisites
+
+- Keycloak 26.7.4 or 26.8.2 in a disposable homologation environment; test both versions separately.
+- Oracle Database 19c, `KEYCLOAK.KCW_WEBHOOK_OUTBOX` already created, three indexes present, and table initially empty.
+- A dedicated test client with ROLE_REVOKED, ROLE_GRANTED and USER_REMOVED webhook configuration; isolated HTTPS receiver returning configurable HTTP responses.
+- A known-good backup/recovery process and a way to test two Keycloak nodes sharing the same Oracle database.
+- Do not use real CPF, live user accounts, production secrets or real application endpoints.
+
+## Baseline: Outbox OFF
+
+1. Install the experimental **1.3.0-SNAPSHOT** JAR in homologation, rebuild Keycloak using its standard provider deployment procedure and start without any `outbox-enabled` flag.
+2. Confirm the startup log says the Outbox is disabled.
+3. Verify login, MFA, OIDC, backchannel logout, APEX user creation, role grants and revocations, and user deletion behave as with the prior provider.
+4. Verify the table remains unchanged; no Outbox worker must run.
+5. Verify the signed JWT receiver contract has not changed.
+
+## Outbox ON (administrative events only)
+
+Set provider-specific options on the homologation server, verifying they are actually read at runtime:
+
+```properties
+spi-events-listener--client-webhook-runtime--outbox-enabled=true
+spi-events-listener--client-webhook-runtime--outbox-poll-ms=3000
+spi-events-listener--client-webhook-runtime--outbox-batch-size=10
+```
+
+Rebuild/restart according to the distribution startup mode; never leave two JAR versions installed.
+
+Execute each scenario and record logs, database evidence, receiver calls and Keycloak outcomes:
+
+| Test | Expected outcome |
+| --- | --- |
+| Revoke configured client role | Same transaction inserts one PENDING event, later DELIVERED on 204 |
+| Grant configured client role | Same contract as revocation |
+| Remove user with two subscribed clients | One event per subscribed receiver, consistent rollback on failed change |
+| Roll back the role change | No committed Outbox row and no outgoing HTTP |
+| Unconfigured client or event | No Outbox insert and no webhook call |
+| Return 503, 429, 408 or timeout | Persisted retry with stable event ID and new JWT timestamps |
+| Return 400 | FAILED and visible for operator review; no automatic endless retry |
+| Restart after PENDING | Unsent event picked up after restart |
+| Stop node after HTTP but before state update | Recipient deduplicates redelivery by event ID |
+| Run two nodes | One owner at a time; a crashed owner recovers after lease expiration |
+| Make Outbox INSERT fail | Explicit fail-closed behavior for monitored admin operation; no partial role change; other events unaffected |
+| Login/MFA while Outbox is unavailable | Authentication is not rolled back by Outbox errors; nonadmin events still use legacy sender |
+| Disable feature with PENDING events | Worker stops; queued events are preserved and require reconciliation |
+| Remove JAR, remove explicit SPI options, rebuild | Native KC operations still work; no webhook notifications |
+
+**Do not assume** transaction rollback or the Oracle SQL dialect is correct based only on unit tests. Observe real database state after both the success and rollback paths. Verify that changing an endpoint does not redirect events already queued (destination is snapshotted).
+
+## Homologation evidence — 2026-11-27
+
+**Observed by the environment operator (not reproduced in GitHub CI):**
+
+- Keycloak 26.8.2 started with Outbox ENABLED and without the earlier recurring SQL poll exception, after the Outbox table was provisioned in the database/service used by the Keycloak connection.
+- An intentional test `ROLE_REVOKED` for the eSegTrab client was persisted and dispatched to the configured receiver.
+- The operator confirmed that the receiving application recorded the event and ended the local access.
+- Oracle Outbox row showed `STATUS=DELIVERED`, `ATTEMPT_COUNT=1`, `LAST_HTTP_STATUS=204`, and cleared `LOCK_OWNER` / `LOCK_UNTIL`. Created 09:33:28 and delivered 09:33:31 (local timezone).
+- No user IDs, usernames, internal endpoint URLs, raw JWTs or event IDs have been copied into this public repository.
+
+### Receiver outage and recovery — operator-reported, 2026-11-27
+
+- The operator stopped the eSegTrab service to make the configured webhook endpoint unavailable.
+- A test client role was revoked in Keycloak while the receiver was unavailable. The role revocation committed and an Outbox record was persisted.
+- The operator observed `DELIVERY_EXCEPTION` as the failure reason during delivery attempts and reported **six attempts across two retry cycles** while the service remained unavailable.
+- After restarting eSegTrab, the previously queued event was delivered: the receiving system ended access, recorded the event, and the Outbox record transitioned to `DELIVERED`.
+- No restart of Keycloak was reported as part of this test. The final HTTP status and final ATTEMPT_COUNT were not separately supplied for this outage scenario.
+- In the current Java implementation, `DELIVERY_EXCEPTION` is a `LAST_ERROR` reason; the retryable row's `STATUS` is `PENDING`, then becomes `DELIVERED` on success. This distinction should be verified in the database during future tests.
+
+**Scope:** This demonstrates successful persistent retries and eventual recovery after the *receiver* was offline, as observed in homologation. The separate Keycloak restart test below covers process restart, but **neither scenario** establishes transaction rollback, multi-node exclusivity or production readiness.
+
+### Keycloak restart with pending event — operator-reported, 2026-11-27
+
+- The operator stopped the eSegTrab service and revoked a test role in Keycloak.
+- The row was persisted in the Oracle Outbox and remained `PENDING` because the receiver was unavailable.
+- The Keycloak server was stopped, left offline for a period, and then started again with the Outbox enabled.
+- After restarting, the worker attempted delivery; the record remained pending with `LAST_ERROR=DELIVERY_EXCEPTION` while the receiver was still unavailable.
+- The operator restarted eSegTrab. Once `NEXT_ATTEMPT_AT` was reached, the pending event was delivered; the receiving system ended the user's local access and recorded the event, and the Outbox changed to `DELIVERED`.
+- This confirms recovery after a full Keycloak restart in this single-node homologation scenario. The event ID was not explicitly compared before and after the restart, so cross-restart ID continuity is inferred from the row progression and should be explicitly verified in another test.
+- No production data, user identifiers, event identifiers, endpoint URLs or JWTs are included in this public log.
+
+### Outbox INSERT permission failure and role rollback — operator-reported, 2026-11-27
+
+- The operator temporarily revoked the `INSERT` privilege on `KEYCLOAK.KCW_WEBHOOK_OUTBOX` from the Keycloak JDBC user in a controlled homologation test.
+- A monitored client role revocation was attempted through the Keycloak administration interface while the Outbox was enabled.
+- The operation failed in the UI, and the server showed `OutboxPersistenceException: Transactional Outbox insert failed` with underlying Oracle `ORA-01031: insufficient privileges` on the Outbox `INSERT`.
+- The operator checked that the role **remained assigned** to the user and that **no Outbox record was inserted** for this attempt.
+- This is positive evidence of **fail-closed transactional rollback for the tested direct admin-role revocation flow**. It is not evidence that *every* native Keycloak operation or every client integration path has identical rollback behavior.
+- **Permission restoration confirmed (operator report, 2026-11-27):** after restoring `GRANT INSERT` for the Keycloak database user, the operator confirmed that normal operation resumed. A separate post-restoration Outbox row showing `DELIVERED` was not supplied; do not claim a fresh end-to-end delivery was independently evidenced.
+- No raw SQL bind values, user identity data or internal infrastructure URLs are included here.
+
+**Risk acknowledged:** This safety policy can block urgent role revocations if Outbox INSERT is unavailable. An operational response/override and reconciliation policy must be agreed before production.
+
+**Release note:** No evidence yet for cross-node concurrency, expired leases, duplicate suppression under races, rollback of other paths, or safe uninstall. Do not merge or activate in production solely on these successful tests.
+
+- [x] Receiver outage (service stopped) → repeated delivery failures with persisted retry cycles → receiver restarted → `DELIVERED` and access ended (operator-observed, 2026-11-27).
+- [x] Restart Keycloak with an outstanding `PENDING` event; operator confirmed the queued event eventually delivered after restarting both Keycloak and the receiver (2026-11-27).
+- [x] Fail-closed rollback of a monitored role revocation when Outbox INSERT is denied (Oracle ORA-01031, role retained, no Outbox entry; operator-observed, 2026-11-27).
+- [x] Restore Outbox INSERT privilege; operator confirmed normal operation resumed (2026-11-27).
+- [ ] Capture a new `ROLE_REVOKED` Outbox row reaching `DELIVERED` after permission restoration (if not already verified).
+- [ ] Test multi-node race/lease recovery, duplicate delivery, other administrative rollback paths, and safe uninstall.
+
+### Updated worker build: post-change regression — operator-reported, 2026-11-27
+
+- The operator installed the new experimental JAR built from commit `b19155f` (Keycloak 26.8.2), which includes the `LOCK_OWNER` + `ATTEMPT_COUNT` fencing improvements.
+- A **single role revocation test succeeded** after installing that updated JAR.
+- This is a positive single-node regression check only. The operator did **not** provide a new Outbox row, attempt count, HTTP status, or end-to-end receiver evidence for this specific post-upgrade test. Do not mark those as separately verified.
+- **Concurrent processing with two active workers remains untested.** The new code should not be treated as cluster-validated based on this regression check.
+
+## Concurrent-worker lease verification — not yet executed
+
+The 2026-11-27 source review introduced additional `ATTEMPT_COUNT` fencing for `DELIVERED`, `PENDING` and `FAILED` completion, in addition to `LOCK_OWNER`. **GitHub CI tests the shared predicate, but does not demonstrate Oracle transaction isolation or two-node behavior.**
+
+Perform only with test accounts and an isolated receiver:
+
+1. Use two running Keycloak instances connected to the same test Oracle schema, with `outbox-enabled=true` on both. Verify both started a worker; do not assume a JGroups cluster implies two active Outbox consumers.
+2. Configure a test webhook to return `503`, then revoke one test role. Confirm only one Outbox row is created for this single subscriber, with a stable `EVENT_ID`.
+3. When both workers attempt to acquire due events, verify each attempt increments `ATTEMPT_COUNT` only once and that the receiver never sees **concurrent independent side effects** for the same ID (requests can still be repeated sequentially; receiver idempotency is mandatory).
+4. To exercise lease expiry, deliberately stop/kill the owning Keycloak process while a test event is `PROCESSING`. Wait until `LOCK_UNTIL` has passed and confirm that a surviving worker reclaims the same row, increases `ATTEMPT_COUNT`, and eventually reaches `DELIVERED` after the receiver recovers.
+5. In a controlled fault-injection test, pause the original worker *without* ending its process, allow another worker to reclaim after lease expiry, then resume the original worker. Its old acknowledgement must affect **zero rows**; it must not overwrite the new owner's row state. The receiver may receive a duplicate HTTP call and must deduplicate by event ID.
+6. Verify the final row has `STATUS=DELIVERED`, `LOCK_OWNER=NULL`, `LOCK_UNTIL=NULL`, and exactly one local business effect at the receiver.
+7. Do not modify `LOCK_OWNER`, `LOCK_UNTIL`, `ATTEMPT_COUNT` or other state manually in a shared environment. Record a test-specific fault-injection method before starting lease-expiry testing.
+
+Watch for the new warning `ownership changed` and compare it with the receiver's idempotency record. A remotely acknowledged event whose database completion was rejected is **not** proof of data loss; the next worker may redeliver the same event.
+
+### Two-node topology, one successful delivery — operator-reported, 2026-11-27
+
+- Windows and Linux Keycloak 26.8.2 instances were simultaneously running against the same Oracle database and deployed with the same provider version and configuration.
+- With both nodes online, the operator revoked a test role; the receiver ended the affected test profile.
+- The Oracle Outbox row for the event showed `EVENT_TYPE=ROLE_REVOKED`, `STATUS=DELIVERED`, `ATTEMPT_COUNT=1`, `RETRY_CYCLE=0`, `LAST_HTTP_STATUS=204`, and cleared `LOCK_OWNER` and `LOCK_UNTIL`.
+- The event was created at 14:00:50 and marked delivered at 14:00:53 (local time, 2026-11-27).
+- Operator attributed this successful processing to the Windows node. No Linux-side claim/delivery for this specific event has been shown.
+- This confirms normal delivery *with two nodes present*, but it **does not demonstrate an actual simultaneous claim race**, failover to the Linux worker, stale-worker acknowledgement rejection or receiver idempotency under duplicate calls.
+
+### Cross-node failover test failed — operator-reported, 2026-12-03
+
+- Environment: Windows and Linux Keycloak 26.8.2, same provider/build/configuration and Oracle database according to the operator.
+- Test setup: eSegTrab receiver stopped; a monitored role was revoked while both nodes were active; Outbox event remained `PENDING`. Windows Keycloak was stopped and the receiver was restarted.
+- **Observed:** Linux Keycloak did not deliver the event while Windows was stopped. The Outbox row remained `PENDING`. Once Windows Keycloak was restarted, delivery occurred and the eSegTrab profile was closed.
+- **Additional Linux-only test (operator report, 2026-12-03):** With Windows Keycloak stopped, eSegTrab available, and test profile/role restored, the operator revoked the role directly through Linux Keycloak. **No new record appeared in the Outbox**. The operator has not yet explicitly confirmed whether the role revocation committed in this second test or what the Linux startup/runtime logs showed.
+- This narrows the investigation toward the *event capture / enqueue path on Linux*, not only worker polling or HTTP reachability. In current source, a monitored role event is ignored when configuration matching fails, Outbox is disabled, or the configured HTTP URL is rejected; the latter logs `Outbox destination rejected` and currently skips insertion (a fail-open gap).
+- First checks: Linux logs for `Client Webhook inicializado`, `Client Webhook Outbox ENABLED`, HTTP policy status, `Outbox destination rejected`, and `Erro ao processar ProviderEvent`; effective SPI config; confirm role actually removed; compare same realm/client/role webhook subscription. Do not attribute this to `hostname-strict` without evidence.
+- **Result:** FAIL for cross-node recovery. Previous successful deliveries do not establish HA/cluster-ready dispatch.
+- **Not yet determined:** whether Linux worker started, whether it queried the correct Oracle service/schema, whether SQL polling/claim failed, whether the row was already due, or whether Linux failed to reach/sign/send to the receiver. No Linux worker log and no before/after `ATTEMPT_COUNT` evidence were supplied.
+- **Diagnostic next step:** On a controlled repeat, capture Linux startup `Client Webhook Outbox ENABLED` and its `Outbox polling failed` / `Outbox retry scheduled` / `Outbox delivered` logs; compare `ATTEMPT_COUNT`, `LAST_ERROR`, `NEXT_ATTEMPT_AT`, `SYSTIMESTAMP`, `STATUS`, `LOCK_OWNER`, and `LOCK_UNTIL` while Windows is down, after the event is due. Do not change the JAR or Oracle data until this evidence separates polling failure from sender failure.
+- No production activation or PR merge is permitted based on the current HA results.
+
+### Cross-node PENDING recovery PASS — operator-reported, 2026-12-09
+
+- Operator moved the eSegTrab receiver to HTTPS, corrected the configured endpoint URI, and reported a successful Linux-originated webhook delivery. A previous incorrect endpoint yielded `STATUS=FAILED`, `LAST_ERROR=PERMANENT_HTTP_STATUS`, `LAST_HTTP_STATUS=401`; the HTTP 401 was associated with the earlier URI, not Oracle persistence.
+- For the takeover test, both Keycloak nodes used the shared Oracle Outbox. The receiver was stopped; a role event was generated from Windows and persisted for retry. Windows Keycloak was then stopped, eSegTrab restored, and Linux successfully completed processing without Windows restarting.
+- **Result: PASS for recovery of an event queued by one node and delivered by the other.** Operator explicitly confirmed the Linux completion. The final SQL values (`STATUS`, `ATTEMPT_COUNT`, `LAST_HTTP_STATUS`, stable `EVENT_ID`) and receiver event-count evidence were not independently supplied for this run; retain as follow-up evidence, not assumed facts.
+- This supersedes the earlier failover test's outcome for the corrected environment, while preserving the previous failure as diagnostic history.
+- **Still untested:** true concurrent claim race, `PROCESSING` owner crash and expired lease recovery, stale completion fencing under race, receiver idempotency under duplicate HTTP and event ordering.
+
+**Next controlled evidence:** Verify final SQL state and receiver logs for the successful cross-node test, then execute an isolated race test with both workers competing for due Outbox entries. Use separate tests for a worker crash while the event remains `PROCESSING` and for stale-worker ownership fencing.
+
+### Multi-node batch delivery: four events, receiver URI mismatch — operator-reported, 2026-12-09
+
+- With the eSegTrab HTTPS receiver stopped, the operator revoked roles for two test accounts via Linux Keycloak and two via Windows Keycloak; all four event records were observed as `PENDING` in the shared Oracle Outbox.
+- When the receiver restarted, the two events originating on Linux were handled and the access profiles ended. The two events originating on Windows received HTTP `401` (not 404, as initially reported) because the receiver accepted only the Linux-associated `iss` (`portalacessoauthdev`) while the Windows event carried `svd210`; both were marked `FAILED` with `LAST_ERROR=PERMANENT_HTTP_STATUS`.
+- **Clarification:** `ENDPOINT_URL` was correctly configured to target the HTTPS eSegTrab host `svh206clone`; the mismatch was JWT `iss`, not the destination URL. The Linux event issuer was `portalacessoauthdev` and the Windows event issuer was `svd210`. The receiver trusted only `portalacessoauthdev`, which explains HTTP `401`. These are independent Keycloak instances used for testing, without a shared external load-balanced hostname.
+- After adjusting eSegTrab to accept the Windows-associated issuer for controlled homologation, the operator **manually changed both FAILED records back to PENDING** and observed eventual completion of the remaining two access terminations. This manual edit is not a supported production replay mechanism.
+- **Result:** all four administrative changes ultimately propagated, but the first end-to-end attempt was **not clean** due to receiver configuration mismatch; the reprocessing of HTTP 404 is an **operator-driven recovery test**, *not* evidence of an automatic retry of permanent failures. This test also does **not** prove two workers claimed the same event concurrently, nor which node delivered each event: the node that created a row is not necessarily the delivery worker.
+- **Safety:** SQL status editing bypasses application state transition and claim fencing; do not use as a supported replay procedure or production runbook. Provide a reviewed, ownership-safe requeue/reconciliation mechanism before production.
+- **Issuer investigation:** `WebhookJwtSigner.issuer()` captures the request's FRONTEND realm issuer into the persisted event snapshot. `ClientWebhookOutboxWorker` reuses that issuer regardless of delivery node. Both Keycloak instances representing the same realm should be configured to publish the intended canonical issuer; do not relax JWT issuer verification to accept arbitrary hosts.
+- Further evidence required: all four final row states with HTTP status and cleared locks; both nodes' delivery logs with event IDs (redacted externally); eSegTrab deduplication records; precise receiver rejection origin (proxy/servlet/JWT validation), and actual parallel claim instrumentation.
+
+### eSegTrab WAR undeploy while JBoss remains running — operator-reported, 2026-12-09
+
+- In JBoss EAP 6.4, the operator performed an intentional undeploy of `segtrab.war` while leaving the HTTPS host `svh206clone` running. Accessing the absent application returned HTTP `404`.
+- A `ROLE_REVOKED` event initiated from Windows Keycloak was persisted in the shared Oracle Outbox, attempted, and marked `STATUS=FAILED`, `LAST_HTTP_STATUS=404`, `LAST_ERROR=PERMANENT_HTTP_STATUS`.
+- **Current code is consistent with the outcome:** `ClientWebhookOutboxHttpSender.isRetryable(status)` recognizes only 408, 429 and >=500. HTTP 404 is therefore permanent in the current implementation, even when due to temporary undeploy.
+- **Product gap:** distinguish temporary unavailability of a known webhook route from a permanently wrong URL. Prefer the upstream gateway/availability layer returning HTTP 503 during planned maintenance when feasible, plus consider an explicitly configured, time-/attempt-bounded retry-on-404 policy for known receivers. Preserve 401 as non-retryable for issuer/authentication problems. Do not change all 404 responses to endless retries globally.
+- A previously failed event will **not** be picked up automatically by the present worker after redeploy. Define audited, ownership-safe requeue/reconciliation before production; avoid manual SQL changes as an operating procedure.
+- **Evidence status:** observed 404 mapping and state transition, **not yet tested:** re-deploy followed by automated successful recovery, because current code deliberately does not retry 404.
+
+### OUTBOX-RETRY.1: approved bounded HTTP 404 retry — pending homologation
+
+- Change approved by owner on 2026-12-09: 1..5 attempts per cycle (default 3); 1..3 maximum consecutive HTTP 404 cycles (default 3); fixed, non-editable 30-minute cap from the first 404.
+- Feature-branch code and additive SQL migration prepared; **do not deploy the new JAR until the Oracle schema migration has been reviewed and applied in homologation**. Migration is `sql/2026-12-09__kcw_webhook_outbox_http404_policy.sql`.
+- New rows capture their configured maximum 404 cycles. Legacy rows have `HTTP_404_MAX_CYCLES=0` and retain immediate 404 FAILED behavior.
+- Before testing, verify all three new columns exist (`HTTP_404_MAX_CYCLES`, `HTTP_404_STREAK`, `HTTP_404_FIRST_AT`), that both Keycloak nodes share the migrated database and that both receivers accept the intended issuers.
+- [ ] Run unit checks on KC 26.7.4 and 26.8.2 and capture Actions results.
+- [ ] 404 from temporary JBoss WAR undeploy then redeploy: event remains PENDING for early 404s, becomes DELIVERED after redeploy, same EVENT_ID, updated JWT.
+- [ ] Repeated 404 with 3 attempts x 3 cycles: only 9 HTTP 404 responses, then FAILED with HTTP_404_RETRY_EXHAUSTED, no subsequent send.
+- [ ] 5 attempts x 3 cycles reaches the fixed 30-minute cap if earlier than 15th 404; no more outbound POST after expiration.
+- [ ] Mixed 404 -> 503 -> 404: 404 streak resets and next 404 begins a fresh window; general 503 retries remain unchanged.
+- [ ] 401, 403, 400 remain terminal; 408, 429, 5xx and network errors retain prior backoff; 2xx delivers immediately.
+- [ ] Two nodes compete for a 404 retry; exactly one active claim at a time, no missed deadline or duplicate business effect.
+- [ ] Existing Outbox rows created before migration retain previous 404 behavior.
+- [ ] No alterations to native Keycloak tables; manual migration applied only to provider-owned table.
+- [ ] Verify UI rejects HTTP 404 cycle values 0, 4, 1000 and attempts outside 1..5. Missing config uses default.
+- [ ] Review new SQL semantics on real Oracle 19c and confirm rollback/ownership fencing.
+- [ ] Keep PR draft and production blocked until all gates pass.
+
+### OUTBOX-RETRY.1 undeployed WAR: premature FAILED on fourth HTTP 404 — operator-reported, 2026-12-10
+
+- Operator screenshot showed per-client `Tentativas por ciclo=3`, `Ciclos maximos para HTTP 404=3`, timeout 3000ms and monitored `ROLE_REVOKED`.
+- Oracle result for one test event (identifiers omitted): `STATUS=FAILED`, `ATTEMPT_COUNT=4`, `RETRY_CYCLE=1`, `LAST_HTTP_STATUS=404`, `LAST_ERROR=PERMANENT_HTTP_STATUS`, `HTTP_404_MAX_CYCLES=3`, `HTTP_404_STREAK=3`. Event created ~09:32:14; last update ~09:38:01, both local 2026-12-10.
+- **Result FAIL:** under the approved default policy, 404 responses 1–8 should remain pending and the ninth consecutive 404 should end in `HTTP_404_RETRY_EXHAUSTED`, unless the 30-minute cap expires first. Only ~5m47s elapsed, thus the cap did not apply.
+- **High-priority suspected mixed runtimes:** Current feature branch `ClientWebhookOutboxWorker` handles 404 separately and cannot generate `PERMANENT_HTTP_STATUS` for HTTP 404 with `HTTP_404_MAX_CYCLES=3`. Three updated-worker retries can set `HTTP_404_STREAK=3`; a fourth claim by an older worker (from another node or a stale optimized build) can set generic `PERMANENT_HTTP_STATUS` without changing the streak. This fits the observed row, but node-by-node logs/JAR hashes are required to confirm.
+- **Next evidence:** correlate the event ID and ~09:38 timestamp in both Windows/Linux worker logs; compare actual deployed JAR SHA-256 and verify optimized Keycloak rebuild/runtime on each node. Do not manually flip `FAILED` to `PENDING` or alter other Outbox columns.
+- Retest only after ensuring both running workers load the same reviewed compatible build. Preserve the old row as evidence. Keep PR draft; do not deploy to production.
+
+## SQL schema consistency preflight (required before enabling)
+
+The initial table and database service must match the Oracle adapter. In this homologation environment the operator confirmed that all 21 expected columns exist, and one delivery completed. **Every new environment must independently verify schema and database-service alignment before activation.** A Maven build does not validate SQL table structure.
+
+Run these read-only statements against the **same database/service used by the Keycloak datasource**:
+
+```sql
+SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS CURRENT_SCHEMA,
+       SYS_CONTEXT('USERENV','DB_NAME') AS DATABASE_NAME
+FROM DUAL;
+
+SELECT OWNER, TABLE_NAME
+FROM ALL_TABLES
+WHERE OWNER = 'KEYCLOAK' AND TABLE_NAME = 'KCW_WEBHOOK_OUTBOX';
+
+SELECT COLUMN_ID, COLUMN_NAME, DATA_TYPE, NULLABLE, DATA_DEFAULT
+FROM ALL_TAB_COLUMNS
+WHERE OWNER='KEYCLOAK' AND TABLE_NAME='KCW_WEBHOOK_OUTBOX'
+ORDER BY COLUMN_ID;
+
+SELECT COUNT(*) AS TOTAL
+FROM KEYCLOAK.KCW_WEBHOOK_OUTBOX;
+```
+
+The experimental adapter currently references extra columns such as `REALM_NAME`, `ENDPOINT_URL`, `TIMEOUT_MS`, `MAX_ATTEMPTS_PER_CYCLE`, `UPDATED_AT`, `LAST_HTTP_STATUS` and `RETRY_CYCLE`. These **must not be presumed to exist** in the first migration. Do not change schema manually or run ALTER TABLE before producing a reviewed migration (or adjusting the adapter to the original schema).
+
+If the poller reports a JDBC error code, investigate its Oracle `ORA-` meaning before assuming the cause. An `SQLGrammarException` alone cannot distinguish missing objects, columns or permissions.
+
+## Read-only monitoring SQL
+
+```sql
+SELECT STATUS, COUNT(*) AS TOTAL
+FROM KEYCLOAK.KCW_WEBHOOK_OUTBOX
+GROUP BY STATUS ORDER BY STATUS;
+
+SELECT EVENT_ID, EVENT_TYPE, CLIENT_ID, STATUS,
+       ATTEMPT_COUNT, RETRY_CYCLE, NEXT_ATTEMPT_AT,
+       LOCK_UNTIL, LAST_HTTP_STATUS, LAST_ERROR
+FROM KEYCLOAK.KCW_WEBHOOK_OUTBOX
+WHERE STATUS <> 'DELIVERED'
+ORDER BY CREATED_AT DESC
+FETCH FIRST 50 ROWS ONLY;
+```
+
+Never publish the contents of `PAYLOAD_JSON` or the signed JWT in a public GitHub Actions log or issue.
+
+## Blocking release criteria
+
+- Successful Maven/CI verification against 26.7.4 and 26.8.2.
+- Actual transaction/rollback and multi-node/lease tests with Oracle 19c.
+- Receiver validates signatures, audience, issuer, expiry and event idempotency.
+- Database-error operational policy explicitly approved (a failing INSERT may block urgent role revocation).
+- Performance, queue backlog monitoring and retention strategy approved.
+- README matches the final behavior and version.
+- Explicit owner approval for PR merge, then a separate approval for production activation.
