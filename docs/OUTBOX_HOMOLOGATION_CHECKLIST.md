@@ -197,6 +197,15 @@ Watch for the new warning `ownership changed` and compare it with the receiver's
 - [ ] Review new SQL semantics on real Oracle 19c and confirm rollback/ownership fencing.
 - [ ] Keep PR draft and production blocked until all gates pass.
 
+### OUTBOX-RETRY.1 undeployed WAR: premature FAILED on fourth HTTP 404 — operator-reported, 2026-12-10
+
+- Operator screenshot showed per-client `Tentativas por ciclo=3`, `Ciclos maximos para HTTP 404=3`, timeout 3000ms and monitored `ROLE_REVOKED`.
+- Oracle result for one test event (identifiers omitted): `STATUS=FAILED`, `ATTEMPT_COUNT=4`, `RETRY_CYCLE=1`, `LAST_HTTP_STATUS=404`, `LAST_ERROR=PERMANENT_HTTP_STATUS`, `HTTP_404_MAX_CYCLES=3`, `HTTP_404_STREAK=3`. Event created ~09:32:14; last update ~09:38:01, both local 2026-12-10.
+- **Result FAIL:** under the approved default policy, 404 responses 1–8 should remain pending and the ninth consecutive 404 should end in `HTTP_404_RETRY_EXHAUSTED`, unless the 30-minute cap expires first. Only ~5m47s elapsed, thus the cap did not apply.
+- **High-priority suspected mixed runtimes:** Current feature branch `ClientWebhookOutboxWorker` handles 404 separately and cannot generate `PERMANENT_HTTP_STATUS` for HTTP 404 with `HTTP_404_MAX_CYCLES=3`. Three updated-worker retries can set `HTTP_404_STREAK=3`; a fourth claim by an older worker (from another node or a stale optimized build) can set generic `PERMANENT_HTTP_STATUS` without changing the streak. This fits the observed row, but node-by-node logs/JAR hashes are required to confirm.
+- **Next evidence:** correlate the event ID and ~09:38 timestamp in both Windows/Linux worker logs; compare actual deployed JAR SHA-256 and verify optimized Keycloak rebuild/runtime on each node. Do not manually flip `FAILED` to `PENDING` or alter other Outbox columns.
+- Retest only after ensuring both running workers load the same reviewed compatible build. Preserve the old row as evidence. Keep PR draft; do not deploy to production.
+
 ## SQL schema consistency preflight (required before enabling)
 
 The initial table and database service must match the Oracle adapter. In this homologation environment the operator confirmed that all 21 expected columns exist, and one delivery completed. **Every new environment must independently verify schema and database-service alignment before activation.** A Maven build does not validate SQL table structure.
