@@ -206,6 +206,16 @@ Watch for the new warning `ownership changed` and compare it with the receiver's
 - **Next evidence:** correlate the event ID and ~09:38 timestamp in both Windows/Linux worker logs; compare actual deployed JAR SHA-256 and verify optimized Keycloak rebuild/runtime on each node. Do not manually flip `FAILED` to `PENDING` or alter other Outbox columns.
 - Retest only after ensuring both running workers load the same reviewed compatible build. Preserve the old row as evidence. Keep PR draft; do not deploy to production.
 
+### HTTP 404 exhaustion PASS — operator-reported, 2026-12-14
+
+- Both Windows and Linux Keycloak nodes were active against the shared Oracle Outbox, while the JBoss eSegTrab WAR remained **undeployed** and its HTTP(S) endpoint returned `404`.
+- A test client role was revoked via Windows Keycloak. The operator observed **nine HTTP 404 delivery attempts in three cycles** with the approved per-client limits of three attempts per cycle and three maximum 404 cycles.
+- Final Outbox state reported by the operator: `STATUS=FAILED`, `LAST_HTTP_STATUS=404`, `LAST_ERROR=HTTP_404_RETRY_EXHAUSTED`.
+- **Result: PASS for consecutive HTTP 404 attempt/cycle exhaustion and terminal classification in this two-node-enabled environment.** This supersedes the *outcome* of the 2026-12-10 premature fourth-attempt failure for the new test but does not establish why the previous test failed. Its suspected mixed-version cause still requires runtime/hash evidence.
+- The operator did not independently supply the final row values for `ATTEMPT_COUNT`, `RETRY_CYCLE`, `HTTP_404_STREAK`, `LOCK_OWNER`, and `LOCK_UNTIL`, or per-node ownership logs; nine-attempt/three-cycle counts are operator-reported.
+- This does **not** prove both workers contested the *same* claim, nor validate the fixed 30-minute deadline, receiver recovery mid-retry, or the receiver's duplicate-event idempotency.
+- **Next isolated test:** After a fresh role event is queued with eSegTrab undeployed, redeploy the WAR **before** the configured ninth consecutive 404 and the 30-minute deadline. Confirm the same event reaches `DELIVERED` with HTTP 204 and cleared claim locks, without editing the Outbox SQL state.
+
 ## SQL schema consistency preflight (required before enabling)
 
 The initial table and database service must match the Oracle adapter. In this homologation environment the operator confirmed that all 21 expected columns exist, and one delivery completed. **Every new environment must independently verify schema and database-service alignment before activation.** A Maven build does not validate SQL table structure.
