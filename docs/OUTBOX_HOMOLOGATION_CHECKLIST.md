@@ -185,7 +185,7 @@ Watch for the new warning `ownership changed` and compare it with the receiver's
 - New rows capture their configured maximum 404 cycles. Legacy rows have `HTTP_404_MAX_CYCLES=0` and retain immediate 404 FAILED behavior.
 - Before testing, verify all three new columns exist (`HTTP_404_MAX_CYCLES`, `HTTP_404_STREAK`, `HTTP_404_FIRST_AT`), that both Keycloak nodes share the migrated database and that both receivers accept the intended issuers.
 - [ ] Run unit checks on KC 26.7.4 and 26.8.2 and capture Actions results.
-- [ ] 404 from temporary JBoss WAR undeploy then redeploy: event remains PENDING for early 404s, becomes DELIVERED after redeploy, same EVENT_ID, updated JWT.
+- [x] 404 from temporary JBoss WAR undeploy then redeploy: operator confirmed successful delivery in cycle 3, access closure and `kc_webhook_evento` audit record (2026-12-14). Exact same `EVENT_ID`, fresh JWT temporal claims and final SQL values have not yet been independently supplied.
 - [ ] Repeated 404 with 3 attempts x 3 cycles: only 9 HTTP 404 responses, then FAILED with HTTP_404_RETRY_EXHAUSTED, no subsequent send.
 - [ ] 5 attempts x 3 cycles reaches the fixed 30-minute cap if earlier than 15th 404; no more outbound POST after expiration.
 - [ ] Mixed 404 -> 503 -> 404: 404 streak resets and next 404 begins a fresh window; general 503 retries remain unchanged.
@@ -215,6 +215,15 @@ Watch for the new warning `ownership changed` and compare it with the receiver's
 - The operator did not independently supply the final row values for `ATTEMPT_COUNT`, `RETRY_CYCLE`, `HTTP_404_STREAK`, `LOCK_OWNER`, and `LOCK_UNTIL`, or per-node ownership logs; nine-attempt/three-cycle counts are operator-reported.
 - This does **not** prove both workers contested the *same* claim, nor validate the fixed 30-minute deadline, receiver recovery mid-retry, or the receiver's duplicate-event idempotency.
 - **Next isolated test:** After a fresh role event is queued with eSegTrab undeployed, redeploy the WAR **before** the configured ninth consecutive 404 and the 30-minute deadline. Confirm the same event reaches `DELIVERED` with HTTP 204 and cleared claim locks, without editing the Outbox SQL state.
+
+### HTTP 404 recovery after redeploy PASS — operator-reported, 2026-12-14
+
+- Operator repeated the temporary eSegTrab WAR undeploy scenario, preserving the shared Oracle Outbox and its configured per-webhook `3 attempts/cycle x 3 cycles` HTTP 404 retry policy.
+- The first two retry cycles completed while the WAR was undeployed. The operator redeployed eSegTrab **after cycle 2** and, during cycle 3, the pending webhook was successfully sent and processed.
+- The operator confirmed that the affected user's eSegTrab access was closed and that the receiving application persisted a control record in `kc_webhook_evento`.
+- **Result: PASS for functional recovery after temporary HTTP 404 and receiver redeploy, without reported manual SQL requeue.** This complements the separate 9-attempt exhaustion test.
+- Not independently supplied for this event: final Outbox `STATUS=DELIVERED`, `LAST_HTTP_STATUS=204`, unchanged `EVENT_ID`, precise `ATTEMPT_COUNT`/`RETRY_CYCLE`, cleared `LOCK_OWNER`/`LOCK_UNTIL`, and receiver-side deduplication count. Request a read-only SQL snapshot if formal closure requires these exact field-level assertions.
+- Remaining gates: simultaneous two-worker claim race, lease takeover from `PROCESSING`, stale-owner fencing, 30-minute deadline and production-safe requeue controls. PR remains draft; no production approval inferred.
 
 ## SQL schema consistency preflight (required before enabling)
 
