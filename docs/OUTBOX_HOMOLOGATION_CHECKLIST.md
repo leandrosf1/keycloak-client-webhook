@@ -280,6 +280,19 @@ Watch for the new warning `ownership changed` and compare it with the receiver's
 - **Result: SQL eligibility logic PASS only.** This does **not** evidence the actual scheduled alert job, delivery channel, deduplication, reliable restart, authorization, recipient, audit logs, escalation or any 30-minute alert in operation. The monitoring implementation is still PENDING.
 - Production blocking items still include operational alerting, authorized/audited failed-event recovery/reconciliation, enforced 24h retry window (only after safe recovery exists), and single-node release/regression gates. Multi-node HA remains deferred to canonical issuer/load-balancer stage by owner decision.
 
+### ADMIN-ALERTS.1 — per-realm multiple email recipient storage (backend foundation)
+
+**Feature-branch code only; no screen, REST endpoint, SMTP sending or notification activation.** Requirement approved by owner: keep a single `Clients Webhook` menu and eventually two internal tabs (`Webhooks` and `Monitoramento e Administração`); support multiple explicitly configured operational-alert emails **per realm**, no automated master admin lookup.
+
+- [x] Backend model/helper `ClientWebhookAlertRecipients`: 0..10 validated/normalized addresses, deduplicated, rejects CR/LF/header injection and malformed entries; fails closed on corrupt persisted data.
+- [x] Keycloak realm-scoped repository `ClientWebhookRealmAlertConfigRepository`: one attribute `client-webhook.alerts.recipients.v1` stored on explicitly passed `RealmModel`; does not inspect `master`, alter client webhook components, Outbox Oracle rows or native authentication.
+- [x] Unit checks for duplicate handling, 10-item cap, cross-realm isolation, invalid changes and clearing list; CI outcome must be recorded separately.
+- [ ] Confirm per-realm attribute persistence on actual Keycloak 26.7.4/26.8.2 runtime and that no recipient configuration leaks across realms.
+- [ ] Implement **authorized, audited realm-scoped** administration endpoint and a compatible two-tab Admin Console surface; test current client list/add/edit/breadcrumb regression. Declarative `UiPageProvider` alone is not proof of an arbitrary second tab; UI remains unimplemented.
+- [ ] Implement SMTP per realm and reliable alert delivery/deduplication; no email is sent by this micro-lot.
+- [ ] Complete permissions, operator ownership, 30-minute/FAILED alert triggers, delivery audit, disabled-mode and uninstall tests.
+- See `docs/ADMIN_MONITORING_UI_CONTRACT.md`. PR #2 remains draft; production remains blocked.
+
 ### OUTBOX-RETRY.2C.1A — overdue detection monitoring (CODE PREPARED, NO OPERATOR NOTIFICATION YET)
 
 - The operator's prior synthetic Oracle `WITH CENARIOS` confirmed the pure threshold predicate 29m -> no alert, 31m pending/processing -> eligible, 40m delivered -> ineligible. This does **not** prove an automatic monitor or a delivered notification.
