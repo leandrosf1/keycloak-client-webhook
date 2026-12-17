@@ -1,6 +1,6 @@
 # Clients Webhook — realm-scoped administrative UI contract (design; not deployed)
 
-Status: **BACKEND FOUNDATION ONLY / UI NOT IMPLEMENTED / EMAIL NOT SENT**.
+Status: **VALIDATION/PERSISTENCE + PROTECTED SETTINGS REST CODE / UI NOT IMPLEMENTED / EMAIL NOT SENT**.
 Target: Keycloak 26.7.4 and 26.8.2, initially one active Outbox worker.
 The existing Clients Webhook list and per-client editor **must not regress**.
 
@@ -22,6 +22,19 @@ The current `UiPageProvider` is a declarative list/editor. It does **not automat
 - No new Oracle Outbox table/DDL is necessary. No existing per-client `ComponentModel` is touched. This data may be visible to administrators able to view realm configuration; classify recipient addresses appropriately.
 - `saveRecipients(realm, addresses)` is a **server-side helper only**. It is NOT a public endpoint or a new UI action. Future editing endpoints MUST enforce per-realm admin authorization, CSRF/security requirements of Keycloak admin facilities, audit change actor/time/old/new recipient count, and avoid logging the addresses themselves. Do not expose an unprotected realm REST route.
 
+## ADMIN-UI.2A — protected realm configuration REST adapter (feature-branch code)
+
+**Code prepared; Admin Console tabs remain UNIMPLEMENTED; deploy only in isolated homologation after CI and security review.** Keycloak's existing `UiPageProvider` is kept unchanged because `UiTabProvider` targets existing Admin Console routes, and there is no proven supported path to create an independent dashboard tab inside our custom declarative page on both 26.7.4 and 26.8.2. Introducing an experimental nested route into the existing Clients Webhook page now would risk client registration and would be misleading.
+
+- A standard Keycloak `AdminRealmResourceProviderFactory` registers the protected endpoint prefix `/admin/realms/{realm}/client-webhook-admin` in the selected realm's admin API.
+- `GET /recipients` requires `auth.realm().requireViewRealm()` and responds `{"recipients":["..."]}`; `PUT /recipients` requires `auth.realm().requireManageRealm()` and accepts a JSON object with `recipients` array. Missing/malformed input is rejected without applying any change. Both responses require no-store cache headers.
+- The API uses Keycloak's admin authentication/authorization context and the resolved `RealmModel` from the admin route; it **does not accept a client-supplied realm ID** and never reads the `master` realm's users or their emails.
+- Recipient changes write to the realm attribute helper through the normal Keycloak request transaction and call `AdminEventBuilder` using a dedicated resource type `CLIENT_WEBHOOK_ALERT_RECIPIENTS` and `UPDATE` operation. Event representation contains only `previousCount` and `updatedCount`, **not the addresses**. Admin event storage must be enabled and the event must be inspected in real homologation; code invocation alone is not proof of durable auditing.
+- The endpoint cannot send email, change webhook dispatch or Outbox state, manage any client, or trigger replay. It is the future UI backend only. A user who has only `view-realm` cannot edit. Users with no realm-admin access cannot read recipient addresses.
+- This uses the Keycloak **Admin Realm REST extension SPI**, which is not a change to the native Keycloak admin UI. The provider is registered by the service loader; compatibility at runtime must be verified with build/restart, 200/204/400/403 results and a negative wrong-realm admin test.
+
+**Remaining explicit UI choice:** Build and version a supported custom Admin Console React extension/theme capable of rendering two internal tabs while keeping the current `UiPageProvider` flow, then homologate on each Keycloak release. Do not silently replace the Webhooks menu or claim two tabs appear merely because the REST API compiles. The new `UiScriptProvider` proposal is not assumed to be available in our two target versions.
+
 ## Administrative screen requirements (future independent implementation)
 
 The second tab should display:
@@ -41,7 +54,7 @@ The second tab should display:
 ## Acceptance gates
 
 - [x] Unit contract for 0–10 validated recipients, deduplication, persistence only in the selected realm, error/clear behavior. Code is on feature branch; CI must pass.
-- [ ] Privileged edit API with server-side Keycloak realm authorization and audited configuration changes.
+- [ ] Privileged edit REST code implemented with server-side realm authorization and invocation of Keycloak `AdminEventBuilder`. Unit tests and CI / actual REST 200/204/400/403, auditing persistence, backup and cross-realm authorization must PASS before closing this gate.
 - [ ] Actual two-tab menu working in Keycloak 26.7.4 and 26.8.2; existing per-client UI regression PASS.
 - [ ] Per-realm monitor counts/history, read-only pagination and permission filters.
 - [ ] Configured SMTP sends real test alert to multiple destinations, no CPF/JWT, with duplicate suppression and retry policy.
