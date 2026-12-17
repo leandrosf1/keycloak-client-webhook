@@ -279,14 +279,17 @@ Preflight with DBA: record database identity, backup/change-window approval and 
 After DBA migration and installing the reviewed build on **Windows 1 only**, with the eSegTrab receiver restricted to that issuer and the test-only 503 injection disabled, perform the following read-only assertions on a new event:
 
 - [x] Normal HTTP 204: operator confirmed first test PASS after schema validation; exact row snapshot (including `TRANSIENT_FIRST_AT IS NULL`) not independently provided.
-- [ ] Controlled HTTP 503 (receiver unavailable or authorized test simulation): `PENDING`, HTTP `503`, `TRANSIENT_FIRST_AT IS NOT NULL` after the **first** transient response. Capture `EVENT_ID` and timestamp.
+- [x] Controlled first HTTP 503 (authorized receiver test simulation): `PENDING`, HTTP `503`, `TRANSIENT_FIRST_AT=2026-12-17 10:45:03.928 -03:00` — operator confirmed 2026-12-17. `EVENT_ID`, attempt count and full row snapshot not supplied.
 - [ ] Another HTTP 503: same event, incremented attempt; `TRANSIENT_FIRST_AT` exactly unchanged.
-- [ ] Confirm authenticated retry after receiver returns: `DELIVERED`, HTTP `204`; historical `TRANSIENT_FIRST_AT` remains unchanged; `LOCK_OWNER` and `LOCK_UNTIL` cleared.
+- [x] Second attempt: `DELIVERED`, HTTP `204`, and `TRANSIENT_FIRST_AT` remained **exactly** `2026-12-17 10:45:03.928 -03:00` — operator confirmed 2026-12-17. Lock owner/until and receiver audit count not independently supplied; verify separately if required.
 - [ ] Separate test with interrupted connection/timeout: `LAST_ERROR='DELIVERY_EXCEPTION'`, `TRANSIENT_FIRST_AT` populated, but no invented HTTP response status.
 - [ ] Separate mixed `503 -> 404 -> 503` scenario: original `TRANSIENT_FIRST_AT` remains unchanged while existing 404 streak/time-window logic behaves independently.
 - [ ] Restart Windows 1 with a `PENDING` event: `TRANSIENT_FIRST_AT` remains unchanged across restart, with eventual delivery after eSegTrab recovery.
 - [ ] No current code should automatically transition to `FAILED` after 24 hours or deliver a 30-minute alert. Those features belong to RETRY.2C and remain blocked until secure audited replay/reconciliation and real operational notification are available.
 - [ ] Check no duplicate business-side access closure, old rows not backfilled, and issuer/signed JWT verification not weakened.
+
+
+**RETRY.2B.2 — PASS (operator-reported, 2026-12-17):** The Keycloak Oracle Outbox returned PENDING / HTTP 503 on the first simulated failed acknowledgement and DELIVERED / HTTP 204 on the next retry. The `TRANSIENT_FIRST_AT` timestamp remained exactly `17/12/2026 10:45:03.928 -03:00` across both snapshots. This validates first-transient-failure timestamp persistence through successful acknowledgement in the current single-node homologation topology. No user-provided EVENT_ID/full SQL row snapshot for this case; sequential repeated 503, mixed 503/404, process restart, timeout, and alert/replay tests remain pending.
 
 Suggested read-only snapshot for each phase:
 
