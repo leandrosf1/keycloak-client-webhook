@@ -209,6 +209,18 @@ Confirm option syntax and resolution against the deployed Keycloak distribution 
 `ClientWebhookOutboxStore` is the database-neutral interface, with `OracleClientWebhookOutboxStore` as the only implementation so far. Additional adapters require their own DDL, concurrency and integration test results.
 
 
+## Experimental realm-specific admin alert recipients (ADMIN-UI.2A)
+
+The feature branch also contains an **admin REST settings foundation** for future Outbox monitoring. This is **not** an admin dashboard tab and **does not send email**. It does not alter any existing webhook configuration, event routing, Oracle table or Keycloak native schema.
+
+- `GET /admin/realms/{realm}/client-webhook-admin/recipients`: `view-realm` admin permission required; returns `{"recipients":[]}` or configured recipient addresses.
+- `PUT /admin/realms/{realm}/client-webhook-admin/recipients`: `manage-realm` admin permission required; body `{"recipients":["admin1@example.org","admin2@example.org"]}`, up to 10 unique addresses. Returns HTTP 204 on accepted update; malformed/missing input is rejected as HTTP 400.
+- Storage is a `client-webhook.alerts.recipients.v1` attribute **on the selected realm**. It never discovers administrators or e-mail addresses from the `master` realm. No new Oracle DDL is necessary.
+- Changes call the native `AdminEventBuilder` with operation UPDATE, custom resource `CLIENT_WEBHOOK_ALERT_RECIPIENTS` and **old/new recipient counts only** (not email addresses). **Save Admin Events** must be enabled for durable native audit visibility; runtime verification is mandatory before deployment.
+- The desired navigation is **one `Clients Webhook` menu and two internal tabs (`Webhooks`, `Monitoramento e Administração`)**. The existing declarative `UiPageProvider` cannot be assumed to support an arbitrary second dashboard tab through `UiTabProvider`. **No tabs have been added yet**. A compatible custom administrative UI implementation must be verified on Keycloak 26.7.4 and 26.8.2 before enabling it.
+- GitHub Actions unit/compile PASS for the protected REST code: run `50143493924` (both Keycloak versions, Java 21). **HTTP endpoint, permissions and Admin Events have not yet been runtime-homologated**.
+- Follow `docs/ADMIN_MONITORING_UI_CONTRACT.md` and `docs/ADMIN_REST_HOMOLOGATION.md`. PR stays draft; never merge/deploy to production solely on compilation.
+
 ## Database portability
 
 The webhook provider is **not inherently tied to Oracle**. Client/webhook configuration is stored through Keycloak's native `ComponentModel` and the signed-JWT sender does not require a specific database. The **persistent Outbox**, however, is initially being designed and validated for **Oracle Database 19c** with the provider-owned table `KEYCLOAK.KCW_WEBHOOK_OUTBOX`.
