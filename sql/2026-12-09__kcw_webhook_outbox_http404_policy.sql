@@ -1,0 +1,35 @@
+-- Oracle 19c / HOMOLOGACAO ONLY / manual additive migration (not run by the JAR).
+-- Install this change BEFORE deploying the provider build with HTTP 404 retries.
+-- Apply during a maintenance window, after backup and schema verification.
+-- Oracle DDL commits implicitly; coordinate with the DBA.
+-- Existing rows retain prior behavior: HTTP_404_MAX_CYCLES defaults to 0.
+-- New rows snapshot the configured per-client value (1..3) on INSERT.
+--
+-- Table owner is KEYCLOAK; JDBC application identity may be KEYCLOAK1.
+
+ALTER TABLE KEYCLOAK.KCW_WEBHOOK_OUTBOX ADD (
+    HTTP_404_MAX_CYCLES NUMBER(2) DEFAULT 0 NOT NULL,
+    HTTP_404_STREAK NUMBER(3) DEFAULT 0 NOT NULL,
+    HTTP_404_FIRST_AT TIMESTAMP(6) WITH TIME ZONE
+);
+
+ALTER TABLE KEYCLOAK.KCW_WEBHOOK_OUTBOX ADD CONSTRAINT KCW_OBX_404_CYCLES_CK
+    CHECK (HTTP_404_MAX_CYCLES BETWEEN 0 AND 3);
+
+ALTER TABLE KEYCLOAK.KCW_WEBHOOK_OUTBOX ADD CONSTRAINT KCW_OBX_404_STREAK_CK
+    CHECK (HTTP_404_STREAK BETWEEN 0 AND 15);
+
+-- Read-only verification (run on the SAME Oracle service used by Keycloak):
+SELECT COLUMN_NAME, DATA_TYPE, DATA_PRECISION, DATA_SCALE, NULLABLE
+FROM ALL_TAB_COLUMNS
+WHERE OWNER='KEYCLOAK' AND TABLE_NAME='KCW_WEBHOOK_OUTBOX'
+  AND COLUMN_NAME IN ('HTTP_404_MAX_CYCLES','HTTP_404_STREAK','HTTP_404_FIRST_AT')
+ORDER BY COLUMN_NAME;
+
+SELECT CONSTRAINT_NAME, STATUS, VALIDATED
+FROM ALL_CONSTRAINTS
+WHERE OWNER='KEYCLOAK' AND TABLE_NAME='KCW_WEBHOOK_OUTBOX'
+  AND CONSTRAINT_NAME IN ('KCW_OBX_404_CYCLES_CK','KCW_OBX_404_STREAK_CK');
+
+-- Do not run twice without checking ALL_TAB_COLUMNS/ALL_CONSTRAINTS.
+-- Do not modify existing PENDING, FAILED or DELIVERED events to opt them in.
