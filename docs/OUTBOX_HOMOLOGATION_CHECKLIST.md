@@ -270,6 +270,37 @@ Watch for the new warning `ownership changed` and compare it with the receiver's
 - A false 503 before commit, or an exception that rolls back the receiver transaction, would not test lost acknowledgment. If the servlet owns no explicit commit, inspect its service/DAO transaction boundary before injection.
 - Keep scope single-node until future canonical issuer / load balancer debt is addressed. No production approval or merge implied.
 
+### OUTBOX-RETRY.2B — first transient failure timestamp / Oracle 19c (PENDING)
+
+**Code prepared; database migration NOT applied by GitHub or JAR.** Do **not** install the new provider JAR without the DBA first applying `sql/2026-12-17__kcw_webhook_outbox_transient_first_at.sql` to the exact homologation Oracle service/schema used by Keycloak. No native Keycloak tables or Liquibase files are changed. Preserve previous SQL migrations.
+
+Preflight with DBA: record database identity, backup/change-window approval and `ALL_TAB_COLUMNS` absence of `TRANSIENT_FIRST_AT` before executing the one-time additive `ALTER TABLE`. Verify its `TIMESTAMP(6) WITH TIME ZONE` type and nullable status afterwards. **Never rerun the DDL blindly.**
+
+After DBA migration and installing the reviewed build on **Windows 1 only**, with the eSegTrab receiver restricted to that issuer and the test-only 503 injection disabled, perform the following read-only assertions on a new event:
+
+- [ ] Normal HTTP 204: event `DELIVERED`; `TRANSIENT_FIRST_AT IS NULL` (no transient failure).
+- [ ] Controlled HTTP 503 (receiver unavailable or authorized test simulation): `PENDING`, HTTP `503`, `TRANSIENT_FIRST_AT IS NOT NULL` after the **first** transient response. Capture `EVENT_ID` and timestamp.
+- [ ] Another HTTP 503: same event, incremented attempt; `TRANSIENT_FIRST_AT` exactly unchanged.
+- [ ] Confirm authenticated retry after receiver returns: `DELIVERED`, HTTP `204`; historical `TRANSIENT_FIRST_AT` remains unchanged; `LOCK_OWNER` and `LOCK_UNTIL` cleared.
+- [ ] Separate test with interrupted connection/timeout: `LAST_ERROR='DELIVERY_EXCEPTION'`, `TRANSIENT_FIRST_AT` populated, but no invented HTTP response status.
+- [ ] Separate mixed `503 -> 404 -> 503` scenario: original `TRANSIENT_FIRST_AT` remains unchanged while existing 404 streak/time-window logic behaves independently.
+- [ ] Restart Windows 1 with a `PENDING` event: `TRANSIENT_FIRST_AT` remains unchanged across restart, with eventual delivery after eSegTrab recovery.
+- [ ] No current code should automatically transition to `FAILED` after 24 hours or deliver a 30-minute alert. Those features belong to RETRY.2C and remain blocked until secure audited replay/reconciliation and real operational notification are available.
+- [ ] Check no duplicate business-side access closure, old rows not backfilled, and issuer/signed JWT verification not weakened.
+
+Suggested read-only snapshot for each phase:
+
+```sql
+SELECT EVENT_ID, STATUS, ATTEMPT_COUNT, RETRY_CYCLE,
+       TRANSIENT_FIRST_AT, NEXT_ATTEMPT_AT,
+       LAST_HTTP_STATUS, LAST_ERROR,
+       LOCK_OWNER, LOCK_UNTIL, DELIVERED_AT
+FROM KEYCLOAK.KCW_WEBHOOK_OUTBOX
+WHERE EVENT_ID = :event_id;
+```
+
+Report PASS only after actual Oracle 19c evidence. CI success alone is **not** Oracle homologation, and the PR stays draft.
+
 ## SQL schema consistency preflight (required before enabling)
 
 The initial table and database service must match the Oracle adapter. In this homologation environment the operator confirmed that all 21 expected columns exist, and one delivery completed. **Every new environment must independently verify schema and database-service alignment before activation.** A Maven build does not validate SQL table structure.
