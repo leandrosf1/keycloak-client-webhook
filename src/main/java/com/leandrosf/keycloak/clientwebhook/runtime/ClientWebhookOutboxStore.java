@@ -19,6 +19,18 @@ public interface ClientWebhookOutboxStore {
                         int http404MaxCycles, int priorConsecutive404,
                         boolean http404WindowExpired) {}
 
+    /** Aggregated, read-only monitoring. Does not claim, send or change any event. */
+    record OverdueSnapshot(long overdue30Minutes, long overdue24Hours) {
+        public OverdueSnapshot {
+            if (overdue30Minutes < 0 || overdue24Hours < 0
+                    || overdue24Hours > overdue30Minutes) {
+                throw new IllegalArgumentException("Invalid overdue event counts");
+            }
+        }
+    }
+
+    OverdueSnapshot summarizeOverdue(KeycloakSession session);
+
     void append(KeycloakSession session, String realmId, ClientWebhookConfig config,
                 ClientWebhookPayload payload, String issuer);
 
