@@ -19,6 +19,7 @@ import org.keycloak.services.resources.admin.fgap.AdminPermissionEvaluator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BiConsumer;
 
 /**
  * Settings-only administration. All requests require Keycloak's regular
@@ -27,18 +28,33 @@ import java.util.Objects;
  * No email is sent and no Outbox rows are read or updated by these endpoints.
  */
 public final class ClientWebhookAdminRestResource {
-    private final KeycloakSession session;
     private final RealmModel realm;
     private final AdminPermissionEvaluator auth;
-    private final AdminEventBuilder adminEvent;
+    private final BiConsumer<Integer, Integer> auditChange;
 
     public ClientWebhookAdminRestResource(KeycloakSession session, RealmModel realm,
                                           AdminPermissionEvaluator auth,
                                           AdminEventBuilder adminEvent) {
-        this.session = Objects.requireNonNull(session, "session");
+        this(realm, auth, auditAction(session, adminEvent));
+    }
+
+    /** Package-scoped seam for authorization/auditing unit tests. */
+    ClientWebhookAdminRestResource(RealmModel realm, AdminPermissionEvaluator auth,
+                                    BiConsumer<Integer, Integer> auditChange) {
         this.realm = Objects.requireNonNull(realm, "realm");
         this.auth = Objects.requireNonNull(auth, "auth");
-        this.adminEvent = Objects.requireNonNull(adminEvent, "adminEvent");
+        this.auditChange = Objects.requireNonNull(auditChange, "auditChange");
+    }
+
+    private static BiConsumer<Integer, Integer> auditAction(
+            KeycloakSession session, AdminEventBuilder adminEvent) {
+        Objects.requireNonNull(session, "session");
+        Objects.requireNonNull(adminEvent, "adminEvent");
+        return (previousCount, updatedCount) -> adminEvent.operation(OperationType.UPDATE)
+                .resource("CLIENT_WEBHOOK_ALERT_RECIPIENTS")
+                .resourcePath(session.getContext().getUri())
+                .representation(Map.of("previousCount", previousCount, "updatedCount", updatedCount))
+                .success();
     }
 
     /** Response body contains only addresses configured in this realm. */
@@ -75,14 +91,9 @@ public final class ClientWebhookAdminRestResource {
         List<String> previous = ClientWebhookRealmAlertConfigRepository.findRecipients(realm);
         ClientWebhookRealmAlertConfigRepository.saveRecipients(realm, normalized);
 
-        // No addresses in admin event representation or log: only non-sensitive counts.
-        // Keycloak's admin-event persistence must be enabled and checked in homologation.
-        adminEvent.operation(OperationType.UPDATE)
-                .resource("CLIENT_WEBHOOK_ALERT_RECIPIENTS")
-                .resourcePath(session.getContext().getUri())
-                .representation(Map.of("previousCount", previous.size(),
-                        "updatedCount", normalized.size()))
-                .success();
+        // Keycloak's event storage must be enabled and validated in homologation.
+        // Record only non-sensitive before/after counts, never the actual addresses.
+        auditChange.accept(previous.size(), normalized.size());
 
         return Response.noContent().header("Cache-Control", "no-store").build();
     }
