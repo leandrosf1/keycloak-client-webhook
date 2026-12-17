@@ -43,7 +43,7 @@ class ClientWebhookAdminRestResourceTest {
                 realm, auth(true, false), (a, b) -> fail("audit not expected"));
         assertEquals(List.of(), resource.readRecipientSettings().recipients());
         assertThrows(SecurityException.class,
-                () -> resource.updateRecipients(new ClientWebhookAdminRestResource.RecipientsSettings(
+                () -> resource.applyRecipientSettings(new ClientWebhookAdminRestResource.RecipientsSettings(
                         List.of("admin@exemplo.gov.br"))));
     }
 
@@ -80,12 +80,12 @@ class ClientWebhookAdminRestResourceTest {
         ClientWebhookAdminRestResource resource = new ClientWebhookAdminRestResource(
                 realm, auth(true, true), (old, now) -> fail("No audit on invalid input"));
         assertThrows(IllegalArgumentException.class,
-                () -> resource.updateRecipients(null));
+                () -> resource.applyRecipientSettings(null));
         assertThrows(IllegalArgumentException.class,
-                () -> resource.updateRecipients(
+                () -> resource.applyRecipientSettings(
                         new ClientWebhookAdminRestResource.RecipientsSettings(null)));
         assertThrows(IllegalArgumentException.class,
-                () -> resource.updateRecipients(
+                () -> resource.applyRecipientSettings(
                         new ClientWebhookAdminRestResource.RecipientsSettings(
                                 List.of("admin@exemplo.gov.br\nBcc:outside@invalid.example"))));
         assertEquals(List.of("admin@exemplo.gov.br"),
