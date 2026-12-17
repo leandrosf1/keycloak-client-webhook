@@ -41,6 +41,17 @@ class ClientWebhookOutboxRetryPolicyTest {
                 () -> ClientWebhookOutboxRetryPolicy.transientDelaySeconds(1, 0));
     }
 
+    @Test void transientFirstFailureReasonClassificationIsStrict() {
+        assertTrue(ClientWebhookOutboxRetryPolicy.isTransientRetryReason("RETRYABLE_HTTP_STATUS"));
+        assertTrue(ClientWebhookOutboxRetryPolicy.isTransientRetryReason("DELIVERY_EXCEPTION"));
+        assertFalse(ClientWebhookOutboxRetryPolicy.isTransientRetryReason("RETRYABLE_HTTP_404"));
+        assertFalse(ClientWebhookOutboxRetryPolicy.isTransientRetryReason("HTTP_404_RETRY_EXHAUSTED"));
+        assertFalse(ClientWebhookOutboxRetryPolicy.isTransientRetryReason("PERMANENT_HTTP_STATUS"));
+        assertFalse(ClientWebhookOutboxRetryPolicy.isTransientRetryReason("INVALID_STORED_EVENT"));
+        assertFalse(ClientWebhookOutboxRetryPolicy.isTransientRetryReason(null));
+        assertFalse(ClientWebhookOutboxRetryPolicy.isTransientRetryReason(""));
+    }
+
     @Test void retry404OnlyUntilThirdCycleCompletes() {
         for (int previous = 0; previous < 8; previous++) {
             assertTrue(ClientWebhookOutboxRetryPolicy.retry404(previous, 3, 3, false),
