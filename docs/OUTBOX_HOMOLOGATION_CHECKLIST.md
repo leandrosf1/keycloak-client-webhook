@@ -280,6 +280,20 @@ Watch for the new warning `ownership changed` and compare it with the receiver's
 - **Result: SQL eligibility logic PASS only.** This does **not** evidence the actual scheduled alert job, delivery channel, deduplication, reliable restart, authorization, recipient, audit logs, escalation or any 30-minute alert in operation. The monitoring implementation is still PENDING.
 - Production blocking items still include operational alerting, authorized/audited failed-event recovery/reconciliation, enforced 24h retry window (only after safe recovery exists), and single-node release/regression gates. Multi-node HA remains deferred to canonical issuer/load-balancer stage by owner decision.
 
+### OUTBOX-RETRY.2C.1A — overdue detection monitoring (CODE PREPARED, NO OPERATOR NOTIFICATION YET)
+
+- The operator's prior synthetic Oracle `WITH CENARIOS` confirmed the pure threshold predicate 29m -> no alert, 31m pending/processing -> eligible, 40m delivered -> ineligible. This does **not** prove an automatic monitor or a delivered notification.
+- The feature-branch build now includes a **read-only independent monitor**, active only when Outbox is enabled. It checks for `PENDING` / `PROCESSING` with `TRANSIENT_FIRST_AT` >= 30 minutes old every **5 minutes**, beginning approximately **30 seconds after Keycloak startup**.
+- A qualifying backlog logs a WARN marker `OUTBOX_OVERDUE_TRANSIENT_30M` with aggregated `overdue30m` and `overdue24h` counts. It repeats every 30m if persistent, or sooner for an increase in 24h count; it logs `OUTBOX_OVERDUE_CLEARED` when the backlog clears. No CPF/JWT/event payload is included. If an Oracle query fails, monitor errors are reported separately without interrupting the delivery scheduler.
+- [ ] **CI**: both supported Keycloak versions pass Maven tests after adding the monitor.
+- [ ] **Outbox OFF regression**: no monitor warnings, no Outbox SQL, normal login/MFA/APEX/OIDC.
+- [ ] **Outbox ON normal regression**: no late events -> no warning, normal role revocation -> HTTP 204 / DELIVERED.
+- [ ] **Integrated late-event detection**: under a dedicated isolated Oracle homologation fixture, verify one legitimate eligible pending item produces the WARN after the threshold and a delivered row does not. Do not modify genuine prior event timestamps or attempt counters with manual SQL.
+- [ ] **Monitor failure isolation**: an injected monitoring DB/query failure logs `OUTBOX_OVERDUE_MONITOR_ERROR` without stopping webhook delivery.
+- [ ] **Operator notification (separate RETRY.2C.1B; BLOCKING)**: select the alert channel, configure centralized monitoring/ticket or e-mail route, verify delivery to owner/on-call, suppression, restart and resolution/escalation. **The provider WARN is a detection signal only, not a delivered alert.**
+- [ ] **24h cutoff (separate RETRY.2C.3; BLOCKING)**: remains disabled until audited requeue/reconciliation and real operational alerts pass.
+- Production stays blocked; PR draft and `main` unchanged.
+
 ### OUTBOX-RETRY.2B — first transient failure timestamp / Oracle 19c (PENDING)
 
 **2026-12-17: operator confirms RETRY.2B migration applied, new column validated, and baseline normal HTTP 204 delivery PASS in homologation with Windows 1.** Next: verify first 503 sets `TRANSIENT_FIRST_AT` and a subsequent 204 preserves it. Exact Oracle event row values were not supplied in this report; the remaining functional cases are PENDING. GitHub and the JAR do not apply DDL. Before installing the new JAR, verify the column type, nullability, and exact Oracle service/schema. Do **not** install the new provider JAR without the DBA first applying `sql/2026-12-17__kcw_webhook_outbox_transient_first_at.sql` to the exact homologation Oracle service/schema used by Keycloak. No native Keycloak tables or Liquibase files are changed. Preserve previous SQL migrations.
