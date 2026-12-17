@@ -28,6 +28,7 @@ public final class ClientWebhookOutboxWorker implements AutoCloseable {
     private final ClientWebhookOutboxStore store;
     private final ClientWebhookOutboxHttpSender sender = new ClientWebhookOutboxHttpSender();
     private final ScheduledExecutorService scheduler;
+    private final ClientWebhookOutboxOverdueMonitor overdueMonitor;
     private final String workerId = UUID.randomUUID().toString();
     private final int pollMs;
     private final int batchSize;
@@ -41,6 +42,7 @@ public final class ClientWebhookOutboxWorker implements AutoCloseable {
         this.store = store;
         this.pollMs = pollMs;
         this.batchSize = batchSize;
+        this.overdueMonitor = new ClientWebhookOutboxOverdueMonitor(sessions, store);
         AtomicInteger count = new AtomicInteger();
         this.scheduler = Executors.newSingleThreadScheduledExecutor(task -> {
             Thread thread = new Thread(task, "kcw-outbox-" + count.incrementAndGet());
@@ -51,6 +53,7 @@ public final class ClientWebhookOutboxWorker implements AutoCloseable {
 
     public void start() {
         scheduler.scheduleWithFixedDelay(this::pollSafely, pollMs, pollMs, TimeUnit.MILLISECONDS);
+        overdueMonitor.start();
     }
 
     private void pollSafely() {
@@ -200,6 +203,7 @@ public final class ClientWebhookOutboxWorker implements AutoCloseable {
 
     @Override
     public void close() {
+        overdueMonitor.close();
         scheduler.shutdownNow();
     }
 }
