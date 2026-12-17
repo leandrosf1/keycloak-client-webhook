@@ -60,6 +60,24 @@ public final class OracleClientWebhookOutboxStore implements ClientWebhookOutbox
                 .executeUpdate();
     }
 
+    /**
+     * Counts overdue transient failures only; never reads or logs webhook payload,
+     * identity or JWT. Runs in the monitor's separate read-only transaction.
+     */
+    @Override
+    public OverdueSnapshot summarizeOverdue(KeycloakSession session) {
+        Object[] row = (Object[]) em(session).createNativeQuery(
+                "SELECT COUNT(*), COALESCE(SUM(CASE WHEN "
+                + "TRANSIENT_FIRST_AT <= SYSTIMESTAMP-NUMTODSINTERVAL(24,'HOUR') "
+                + "THEN 1 ELSE 0 END),0) "
+                + "FROM " + TABLE + " WHERE STATUS IN ('PENDING','PROCESSING') "
+                + "AND TRANSIENT_FIRST_AT IS NOT NULL "
+                + "AND TRANSIENT_FIRST_AT <= SYSTIMESTAMP-NUMTODSINTERVAL(30,'MINUTE')")
+                .getSingleResult();
+        return new OverdueSnapshot(((Number) row[0]).longValue(),
+                ((Number) row[1]).longValue());
+    }
+
     @SuppressWarnings("unchecked")
     @Override
     public List<String> findDueIds(KeycloakSession session, int limit) {
