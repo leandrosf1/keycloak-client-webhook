@@ -17,6 +17,30 @@ class ClientWebhookOutboxRetryPolicyTest {
         assertEquals(86400, ClientWebhookOutboxRetryPolicy.delaySeconds(999, 3));
     }
 
+    @Test void transientBackoffRetainsInitialDelaysAndCapsLongOutages() {
+        assertEquals(15, ClientWebhookOutboxRetryPolicy.transientDelaySeconds(1, 3));
+        assertEquals(30, ClientWebhookOutboxRetryPolicy.transientDelaySeconds(2, 3));
+        assertEquals(300, ClientWebhookOutboxRetryPolicy.transientDelaySeconds(3, 3));
+        assertEquals(15, ClientWebhookOutboxRetryPolicy.transientDelaySeconds(4, 3));
+        assertEquals(600, ClientWebhookOutboxRetryPolicy.transientDelaySeconds(6, 3));
+        assertEquals(900, ClientWebhookOutboxRetryPolicy.transientDelaySeconds(9, 3));
+        assertEquals(900, ClientWebhookOutboxRetryPolicy.transientDelaySeconds(12, 3));
+        assertEquals(900, ClientWebhookOutboxRetryPolicy.transientDelaySeconds(999, 3));
+    }
+
+    @Test void transientLimitDoesNotModifyHttp404BackoffOrCycleConfiguration() {
+        assertEquals(1200, ClientWebhookOutboxRetryPolicy.delaySeconds(9, 3));
+        assertEquals(86400, ClientWebhookOutboxRetryPolicy.delaySeconds(999, 3));
+        assertEquals(300, ClientWebhookOutboxRetryPolicy.transientDelaySeconds(1, 1));
+        assertEquals(600, ClientWebhookOutboxRetryPolicy.transientDelaySeconds(2, 1));
+        assertEquals(900, ClientWebhookOutboxRetryPolicy.transientDelaySeconds(3, 1));
+        assertEquals(900, ClientWebhookOutboxRetryPolicy.transientDelaySeconds(99, 5));
+        assertThrows(IllegalArgumentException.class,
+                () -> ClientWebhookOutboxRetryPolicy.transientDelaySeconds(0, 3));
+        assertThrows(IllegalArgumentException.class,
+                () -> ClientWebhookOutboxRetryPolicy.transientDelaySeconds(1, 0));
+    }
+
     @Test void retry404OnlyUntilThirdCycleCompletes() {
         for (int previous = 0; previous < 8; previous++) {
             assertTrue(ClientWebhookOutboxRetryPolicy.retry404(previous, 3, 3, false),
