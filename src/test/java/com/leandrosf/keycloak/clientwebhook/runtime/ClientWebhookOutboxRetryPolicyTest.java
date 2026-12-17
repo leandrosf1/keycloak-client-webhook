@@ -34,7 +34,7 @@ class ClientWebhookOutboxRetryPolicyTest {
         assertEquals(300, ClientWebhookOutboxRetryPolicy.transientDelaySeconds(1, 1));
         assertEquals(600, ClientWebhookOutboxRetryPolicy.transientDelaySeconds(2, 1));
         assertEquals(900, ClientWebhookOutboxRetryPolicy.transientDelaySeconds(3, 1));
-        assertEquals(900, ClientWebhookOutboxRetryPolicy.transientDelaySeconds(99, 5));
+        assertEquals(900, ClientWebhookOutboxRetryPolicy.transientDelaySeconds(100, 5));
         assertThrows(IllegalArgumentException.class,
                 () -> ClientWebhookOutboxRetryPolicy.transientDelaySeconds(0, 3));
         assertThrows(IllegalArgumentException.class,
