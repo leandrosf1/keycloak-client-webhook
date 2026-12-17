@@ -272,13 +272,13 @@ Watch for the new warning `ownership changed` and compare it with the receiver's
 
 ### OUTBOX-RETRY.2B — first transient failure timestamp / Oracle 19c (PENDING)
 
-**2026-12-17: operator reports manual execution of the RETRY.2B Oracle migration in homologation; schema/service verification and all functional cases remain PENDING.** GitHub and the JAR do not apply DDL. Before installing the new JAR, verify the column type, nullability, and exact Oracle service/schema. Do **not** install the new provider JAR without the DBA first applying `sql/2026-12-17__kcw_webhook_outbox_transient_first_at.sql` to the exact homologation Oracle service/schema used by Keycloak. No native Keycloak tables or Liquibase files are changed. Preserve previous SQL migrations.
+**2026-12-17: operator confirms RETRY.2B migration applied, new column validated, and baseline normal HTTP 204 delivery PASS in homologation with Windows 1.** Next: verify first 503 sets `TRANSIENT_FIRST_AT` and a subsequent 204 preserves it. Exact Oracle event row values were not supplied in this report; the remaining functional cases are PENDING. GitHub and the JAR do not apply DDL. Before installing the new JAR, verify the column type, nullability, and exact Oracle service/schema. Do **not** install the new provider JAR without the DBA first applying `sql/2026-12-17__kcw_webhook_outbox_transient_first_at.sql` to the exact homologation Oracle service/schema used by Keycloak. No native Keycloak tables or Liquibase files are changed. Preserve previous SQL migrations.
 
 Preflight with DBA: record database identity, backup/change-window approval and `ALL_TAB_COLUMNS` absence of `TRANSIENT_FIRST_AT` before executing the one-time additive `ALTER TABLE`. Verify its `TIMESTAMP(6) WITH TIME ZONE` type and nullable status afterwards. **Never rerun the DDL blindly.**
 
 After DBA migration and installing the reviewed build on **Windows 1 only**, with the eSegTrab receiver restricted to that issuer and the test-only 503 injection disabled, perform the following read-only assertions on a new event:
 
-- [ ] Normal HTTP 204: event `DELIVERED`; `TRANSIENT_FIRST_AT IS NULL` (no transient failure).
+- [x] Normal HTTP 204: operator confirmed first test PASS after schema validation; exact row snapshot (including `TRANSIENT_FIRST_AT IS NULL`) not independently provided.
 - [ ] Controlled HTTP 503 (receiver unavailable or authorized test simulation): `PENDING`, HTTP `503`, `TRANSIENT_FIRST_AT IS NOT NULL` after the **first** transient response. Capture `EVENT_ID` and timestamp.
 - [ ] Another HTTP 503: same event, incremented attempt; `TRANSIENT_FIRST_AT` exactly unchanged.
 - [ ] Confirm authenticated retry after receiver returns: `DELIVERED`, HTTP `204`; historical `TRANSIENT_FIRST_AT` remains unchanged; `LOCK_OWNER` and `LOCK_UNTIL` cleared.
