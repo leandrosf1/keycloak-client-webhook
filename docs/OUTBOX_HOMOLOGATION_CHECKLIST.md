@@ -286,7 +286,7 @@ Watch for the new warning `ownership changed` and compare it with the receiver's
 
 - [x] Backend model/helper `ClientWebhookAlertRecipients`: 0..10 validated/normalized addresses, deduplicated, rejects CR/LF/header injection and malformed entries; fails closed on corrupt persisted data.
 - [x] Keycloak realm-scoped repository `ClientWebhookRealmAlertConfigRepository`: one attribute `client-webhook.alerts.recipients.v1` stored on explicitly passed `RealmModel`; does not inspect `master`, alter client webhook components, Outbox Oracle rows or native authentication.
-- [x] Unit checks for duplicate handling, 10-item cap, cross-realm isolation, invalid changes and clearing list; CI outcome must be recorded separately.
+- [x] Unit checks for duplicate handling, 10-item cap, cross-realm isolation, invalid changes and clearing list. **GitHub Actions CI PASS** on code commit `f597bc12c5a979bd92946c93ae1bc830076fce9b`, run `50115789230`: Keycloak 26.7.4 and 26.8.2, Java 21. This does not validate the future UI, SMTP or live realm persistence.
 - [ ] Confirm per-realm attribute persistence on actual Keycloak 26.7.4/26.8.2 runtime and that no recipient configuration leaks across realms.
 - [ ] Implement **authorized, audited realm-scoped** administration endpoint and a compatible two-tab Admin Console surface; test current client list/add/edit/breadcrumb regression. Declarative `UiPageProvider` alone is not proof of an arbitrary second tab; UI remains unimplemented.
 - [ ] Implement SMTP per realm and reliable alert delivery/deduplication; no email is sent by this micro-lot.
