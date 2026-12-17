@@ -1,8 +1,6 @@
 package com.leandrosf.keycloak.clientwebhook.admin;
 
 import com.leandrosf.keycloak.clientwebhook.config.ClientWebhookRealmAlertConfigRepository;
-import jakarta.ws.rs.BadRequestException;
-import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
@@ -30,9 +28,9 @@ class ClientWebhookAdminRestResourceTest {
 
         ClientWebhookAdminRestResource resource = new ClientWebhookAdminRestResource(
                 realm, auth(false, false), (oldCount, newCount) -> fail("audit not expected"));
-        assertThrows(ForbiddenException.class, resource::getRecipients);
-        assertThrows(ForbiddenException.class,
-                () -> resource.updateRecipients(new ClientWebhookAdminRestResource.RecipientsSettings(
+        assertThrows(SecurityException.class, resource::readRecipientSettings);
+        assertThrows(SecurityException.class,
+                () -> resource.applyRecipientSettings(new ClientWebhookAdminRestResource.RecipientsSettings(
                         List.of("attacker@exemplo.gov.br"))));
         assertEquals(List.of("admin1@exemplo.gov.br"),
                 ClientWebhookRealmAlertConfigRepository.findRecipients(realm));
@@ -43,8 +41,8 @@ class ClientWebhookAdminRestResourceTest {
         RealmModel realm = realm();
         ClientWebhookAdminRestResource resource = new ClientWebhookAdminRestResource(
                 realm, auth(true, false), (a, b) -> fail("audit not expected"));
-        assertEquals(200, resource.getRecipients().getStatus());
-        assertThrows(ForbiddenException.class,
+        assertEquals(List.of(), resource.readRecipientSettings().recipients());
+        assertThrows(SecurityException.class,
                 () -> resource.updateRecipients(new ClientWebhookAdminRestResource.RecipientsSettings(
                         List.of("admin@exemplo.gov.br"))));
     }
@@ -59,18 +57,17 @@ class ClientWebhookAdminRestResourceTest {
 
         ClientWebhookAdminRestResource resource =
                 new ClientWebhookAdminRestResource(portal, auth(true, true), logCounts);
-        assertEquals(204, resource.updateRecipients(
+        resource.applyRecipientSettings(
                 new ClientWebhookAdminRestResource.RecipientsSettings(
                         List.of("Admin1@EXEMPLO.GOV.BR", "admin2@exemplo.gov.br",
-                                "admin1@exemplo.gov.br"))).getStatus());
+                                "admin1@exemplo.gov.br")));
         assertEquals(List.of(0, 2), audit.get());
         assertEquals(List.of("admin1@exemplo.gov.br", "admin2@exemplo.gov.br"),
                 ClientWebhookRealmAlertConfigRepository.findRecipients(portal));
         assertEquals(List.of(), ClientWebhookRealmAlertConfigRepository.findRecipients(master));
 
         ClientWebhookAdminRestResource.RecipientsSettings result =
-                (ClientWebhookAdminRestResource.RecipientsSettings)
-                        resource.getRecipients().getEntity();
+                resource.readRecipientSettings();
         assertEquals(List.of("admin1@exemplo.gov.br", "admin2@exemplo.gov.br"),
                 result.recipients());
     }
@@ -82,12 +79,12 @@ class ClientWebhookAdminRestResourceTest {
                 List.of("admin@exemplo.gov.br"));
         ClientWebhookAdminRestResource resource = new ClientWebhookAdminRestResource(
                 realm, auth(true, true), (old, now) -> fail("No audit on invalid input"));
-        assertThrows(BadRequestException.class,
+        assertThrows(IllegalArgumentException.class,
                 () -> resource.updateRecipients(null));
-        assertThrows(BadRequestException.class,
+        assertThrows(IllegalArgumentException.class,
                 () -> resource.updateRecipients(
                         new ClientWebhookAdminRestResource.RecipientsSettings(null)));
-        assertThrows(BadRequestException.class,
+        assertThrows(IllegalArgumentException.class,
                 () -> resource.updateRecipients(
                         new ClientWebhookAdminRestResource.RecipientsSettings(
                                 List.of("admin@exemplo.gov.br\nBcc:outside@invalid.example"))));
@@ -117,11 +114,11 @@ class ClientWebhookAdminRestResourceTest {
         RealmPermissionEvaluator realmPermission = stub(RealmPermissionEvaluator.class,
                 (p, m, args) -> {
                     if ("requireViewRealm".equals(m.getName())) {
-                        if (!canRead) throw new ForbiddenException();
+                        if (!canRead) throw new SecurityException("Missing realm read authorization");
                         return null;
                     }
                     if ("requireManageRealm".equals(m.getName())) {
-                        if (!canWrite) throw new ForbiddenException();
+                        if (!canWrite) throw new SecurityException("Missing realm write authorization");
                         return null;
                     }
                     throw new UnsupportedOperationException(m.getName());
