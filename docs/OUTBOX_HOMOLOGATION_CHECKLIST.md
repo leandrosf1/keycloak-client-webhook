@@ -280,7 +280,7 @@ After DBA migration and installing the reviewed build on **Windows 1 only**, wit
 
 - [x] Normal HTTP 204: operator confirmed first test PASS after schema validation; exact row snapshot (including `TRANSIENT_FIRST_AT IS NULL`) not independently provided.
 - [x] Controlled first HTTP 503 (authorized receiver test simulation): `PENDING`, HTTP `503`, `TRANSIENT_FIRST_AT=2026-12-17 10:45:03.928 -03:00` — operator confirmed 2026-12-17. `EVENT_ID`, attempt count and full row snapshot not supplied.
-- [ ] Another HTTP 503: same event, incremented attempt; `TRANSIENT_FIRST_AT` exactly unchanged.
+- [x] RETRY.2B.3: controlled **three-attempt** sequence (planned 503 → 503 → 204) — operator observed identical `TRANSIENT_FIRST_AT` values at all three snapshots: `2026-12-17 11:43:48.526 -03:00`. This confirms timestamp continuity over repeated attempts. Individual HTTP statuses/attempt counters and event ID were not separately supplied in this message; retain that evidence qualifier.
 - [x] Second attempt: `DELIVERED`, HTTP `204`, and `TRANSIENT_FIRST_AT` remained **exactly** `2026-12-17 10:45:03.928 -03:00` — operator confirmed 2026-12-17. Lock owner/until and receiver audit count not independently supplied; verify separately if required.
 - [ ] Separate test with interrupted connection/timeout: `LAST_ERROR='DELIVERY_EXCEPTION'`, `TRANSIENT_FIRST_AT` populated, but no invented HTTP response status.
 - [ ] Separate mixed `503 -> 404 -> 503` scenario: original `TRANSIENT_FIRST_AT` remains unchanged while existing 404 streak/time-window logic behaves independently.
