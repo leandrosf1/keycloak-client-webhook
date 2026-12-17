@@ -270,6 +270,16 @@ Watch for the new warning `ownership changed` and compare it with the receiver's
 - A false 503 before commit, or an exception that rolls back the receiver transaction, would not test lost acknowledgment. If the servlet owns no explicit commit, inspect its service/DAO transaction boundary before injection.
 - Keep scope single-node until future canonical issuer / load balancer debt is addressed. No production approval or merge implied.
 
+### OUTBOX-RETRY.2C.1 — simulated 30-minute alert eligibility SQL PASS, 2026-12-17
+
+- The operator executed a read-only `WITH CENARIOS` Oracle SQL simulation, **without inserting or modifying Outbox rows**, and supplied a result screenshot. All four cases matched the intended **candidate eligibility** rules:
+  - `PENDING_29_MIN` -> `NAO_ALERTAR`
+  - `PENDING_31_MIN` -> `ALERTAR`
+  - `PROCESSING_31_MIN` -> `ALERTAR`
+  - `DELIVERED_40_MIN` -> `NAO_ALERTAR`
+- **Result: SQL eligibility logic PASS only.** This does **not** evidence the actual scheduled alert job, delivery channel, deduplication, reliable restart, authorization, recipient, audit logs, escalation or any 30-minute alert in operation. The monitoring implementation is still PENDING.
+- Production blocking items still include operational alerting, authorized/audited failed-event recovery/reconciliation, enforced 24h retry window (only after safe recovery exists), and single-node release/regression gates. Multi-node HA remains deferred to canonical issuer/load-balancer stage by owner decision.
+
 ### OUTBOX-RETRY.2B — first transient failure timestamp / Oracle 19c (PENDING)
 
 **2026-12-17: operator confirms RETRY.2B migration applied, new column validated, and baseline normal HTTP 204 delivery PASS in homologation with Windows 1.** Next: verify first 503 sets `TRANSIENT_FIRST_AT` and a subsequent 204 preserves it. Exact Oracle event row values were not supplied in this report; the remaining functional cases are PENDING. GitHub and the JAR do not apply DDL. Before installing the new JAR, verify the column type, nullability, and exact Oracle service/schema. Do **not** install the new provider JAR without the DBA first applying `sql/2026-12-17__kcw_webhook_outbox_transient_first_at.sql` to the exact homologation Oracle service/schema used by Keycloak. No native Keycloak tables or Liquibase files are changed. Preserve previous SQL migrations.
