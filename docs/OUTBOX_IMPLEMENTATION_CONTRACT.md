@@ -84,9 +84,19 @@ Neither policy should be silently assumed for production. Native LOGIN/MFA event
 - **Only future computed retry delays are capped.** `PENDING` events with an already persisted `NEXT_ATTEMPT_AT` beyond 15 minutes are not automatically advanced by RETRY.2A; changing old rows would require an explicitly designed, audited data operation.
 - RETRY.2A does not implement the 30-minute alert or 24-hour stop, and 503 retries remain unbounded in *total duration* until later stages are finished. Do not mark all of RETRY.2 as PASS.
 
+### Microstage RETRY.2B — code and additive migration prepared; Oracle execution pending
+
+- New nullable Oracle column: `TRANSIENT_FIRST_AT TIMESTAMP(6) WITH TIME ZONE` in the **provider-owned** `KEYCLOAK.KCW_WEBHOOK_OUTBOX`. The manual additive script is `sql/2026-12-17__kcw_webhook_outbox_transient_first_at.sql`. DDL must be reviewed/applied by the DBA **before** deploying this revised JAR; the Keycloak provider never auto-migrates tables.
+- The first *transient* retry (`RETRYABLE_HTTP_STATUS` for 408/429/5xx or `DELIVERY_EXCEPTION` for transport errors) sets `TRANSIENT_FIRST_AT = COALESCE(TRANSIENT_FIRST_AT, SYSTIMESTAMP)` **inside the current-owner/current-attempt fenced SQL UPDATE**, atomically with `PENDING`.
+- The field remains unchanged on later 503/timeout retries, intermixed HTTP 404, successful 2xx/DELIVERED or terminal FAILED events. It retains the earliest first-transient-failure timestamp as historical audit context; no subsequent retry restarts the proposed 24-hour clock. New events start NULL; pre-existing rows are **not backfilled** and receive their first timestamp only upon a new transient failure after migration.
+- A 404 before any transient failure does not populate the field. The existing HTTP 404 first-at/streak and its separate 30-minute policy are unaffected.
+- **This stage records a timestamp only.** It does not stop retries at 24 hours, send a 30-minute alert, offer audited requeue, or change worker claim/lease/fencing semantics. Alerts must filter nonterminal events explicitly; a completed event can retain its timestamp.
+- Test with a new homologation event (after manual schema application) and a controlled HTTP 503: check `PENDING`, nonnull timestamp and HTTP 503; next retry keeps the exact timestamp; receiver restart/204 yields DELIVERED while retaining historical timestamp. Also test mixed 503->404->503 and Keycloak restart. Use read-only Oracle queries, no manual edits to event state.
+- CI verifies Java compile/unit behavior but **does not** prove Oracle SQL runtime or transaction atomicity. Do not install updated JAR against the pre-migration schema.
+
 ### Remaining gates
 
-- RETRY.2B: manually applied additive Oracle 19c migration and a clearly defined persisted timestamp for first transient failure; validate reset/continuity semantics across 404/503/2xx and restart, without changing native Keycloak tables.
+- RETRY.2B: apply/review the additive Oracle 19c migration in homologation, demonstrate first timestamp persistence, non-overwrite, 404 continuity, 204 delivery, and restart behavior; never touch native Keycloak tables.
 - RETRY.2C: real operational alerting after 30 minutes, safe audited replay/reconciliation capability, and then the approved 24-hour stop; define status/reason naming and avoid creating irreversible failures.
 - RETRY.2D: unit and Oracle 19c integration tests covering 408/429/503, network outage, late recovery, long backoff, expiry, repeated event acknowledgement, permission checks, and restart. Preserve the existing HTTP 404, OIDC and MFA behavior.
 - Keep PR #2 draft, `main` untouched and production activation blocked until the required release gates pass.
