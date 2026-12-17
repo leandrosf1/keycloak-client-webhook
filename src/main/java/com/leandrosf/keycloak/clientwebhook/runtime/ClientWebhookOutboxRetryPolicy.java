@@ -5,6 +5,9 @@ package com.leandrosf.keycloak.clientwebhook.runtime;
  * This class has no dependency on Keycloak runtime and is safe to unit test.
  */
 public final class ClientWebhookOutboxRetryPolicy {
+    /** Approved transient-error backoff cap; HTTP 404 keeps its existing retry schedule. */
+    public static final long TRANSIENT_MAX_DELAY_SECONDS = 15L * 60L;
+
     private ClientWebhookOutboxRetryPolicy() {}
 
     /** A legacy persisted event with maxCycles=0 keeps the former terminal-404 behavior. */
@@ -16,6 +19,11 @@ public final class ClientWebhookOutboxRetryPolicy {
         }
         return max404Cycles > 0 && !windowExpired
                 && (long) previousConsecutive404 + 1 < (long) attemptsPerCycle * max404Cycles;
+    }
+
+    /** Cap HTTP 408/429/5xx and network-error retries without changing bounded 404 timing. */
+    public static long transientDelaySeconds(int attemptCount, int perCycle) {
+        return Math.min(TRANSIENT_MAX_DELAY_SECONDS, delaySeconds(attemptCount, perCycle));
     }
 
     public static long delaySeconds(int attemptCount, int perCycle) {
