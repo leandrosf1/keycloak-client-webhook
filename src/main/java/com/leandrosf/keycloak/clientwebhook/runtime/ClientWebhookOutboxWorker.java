@@ -153,8 +153,11 @@ public final class ClientWebhookOutboxWorker implements AutoCloseable {
 
     private void markRetry(ClientWebhookOutboxStore.ClaimedEvent e, String owner,
                            Integer status, String reason) {
-        long delay = ClientWebhookOutboxRetryPolicy.delaySeconds(
-                e.attemptCount(), e.maxAttemptsPerCycle());
+        long delay = "RETRYABLE_HTTP_404".equals(reason)
+                ? ClientWebhookOutboxRetryPolicy.delaySeconds(
+                        e.attemptCount(), e.maxAttemptsPerCycle())
+                : ClientWebhookOutboxRetryPolicy.transientDelaySeconds(
+                        e.attemptCount(), e.maxAttemptsPerCycle());
         boolean updated = tx(session -> store.markRetry(session, e, owner, status, delay, reason));
         if (updated) {
             LOG.warnf("Outbox retry scheduled: eventId=%s attempt=%d delaySec=%d",
