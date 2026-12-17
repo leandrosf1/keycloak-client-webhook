@@ -21,6 +21,12 @@ public final class ClientWebhookOutboxRetryPolicy {
                 && (long) previousConsecutive404 + 1 < (long) attemptsPerCycle * max404Cycles;
     }
 
+    /** Only these retry reasons represent transport/transient HTTP failures. */
+    public static boolean isTransientRetryReason(String reason) {
+        return "RETRYABLE_HTTP_STATUS".equals(reason)
+                || "DELIVERY_EXCEPTION".equals(reason);
+    }
+
     /** Cap HTTP 408/429/5xx and network-error retries without changing bounded 404 timing. */
     public static long transientDelaySeconds(int attemptCount, int perCycle) {
         return Math.min(TRANSIENT_MAX_DELAY_SECONDS, delaySeconds(attemptCount, perCycle));
