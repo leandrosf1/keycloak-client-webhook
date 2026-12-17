@@ -94,9 +94,20 @@ Neither policy should be silently assumed for production. Native LOGIN/MFA event
 - Test with a new homologation event (after manual schema application) and a controlled HTTP 503: check `PENDING`, nonnull timestamp and HTTP 503; next retry keeps the exact timestamp; receiver restart/204 yields DELIVERED while retaining historical timestamp. Also test mixed 503->404->503 and Keycloak restart. Use read-only Oracle queries, no manual edits to event state.
 - CI verifies Java compile/unit behavior but **does not** prove Oracle SQL runtime or transaction atomicity. Do not install updated JAR against the pre-migration schema.
 
+### Microstage RETRY.2C.1A — autonomous overdue detection (LOG SIGNAL ONLY)
+
+**Status: CODE ON FEATURE BRANCH, CI/ORACLE HOMOLOGATION REQUIRED. Not a delivered operational notification.** Following the owner's approval to continue, this increment adds a dedicated monitor thread **only when Outbox is enabled**. No Oracle schema migration, access-role change, new outbound destination or retry-state modification is introduced.
+
+- Independent `ClientWebhookOutboxOverdueMonitor` begins after a 30-second startup delay and scans every **5 minutes**. It opens a short-lived Keycloak DB transaction and issues a read-only aggregate query through the Outbox store; it does **not** claim events, send webhooks, change row status or read payloads, CPF, user IDs or JWTs.
+- Only `STATUS IN ('PENDING','PROCESSING')` with `TRANSIENT_FIRST_AT` at least 30 minutes old count as overdue. The query separately counts events beyond 24 hours (informational escalation), using Oracle `SYSTIMESTAMP` rather than JVM clock to decide threshold eligibility. `DELIVERED` and `FAILED` do not count.
+- When at least one event is overdue, the monitor emits a stable structured `WARN` message with marker `OUTBOX_OVERDUE_TRANSIENT_30M`, `detection_only=true`, `overdue30m`, `overdue24h`, and `operator_notification=NOT_CONFIGURED`. It logs on first observation, then no more often than every 30 minutes while still overdue, unless the 24-hour count increases. It emits `OUTBOX_OVERDUE_CLEARED` on transition back to zero. After restarting Keycloak with a backlog it will emit another warning on the next scan; this is intentional at-least-once detection, **not** persisted notification deduplication.
+- Monitoring errors are logged using safe exception type/JDBC code/SQL state, without disclosing user data or payloads. The monitor has its own scheduler: failure or slowdown in its query must not be allowed to stop delivery polling.
+- **Outstanding RETRY.2C.1B (release blocker):** the infrastructure team must define and configure a real monitoring/notification channel (for example its centralized log alert or an approved mail/ticket integration), route this stable WARN marker to on-call support, test alert receipt, recovery/cleared behavior, duplicate suppression, escalation and restart. Without that evidence, **do not call RETRY.2C.1 operational alerts PASS**. The log message is *not* itself a confirmed alert.
+- **Outstanding RETRY.2C.2/2C.3:** secure audited requeue/reconciliation, followed by enforced 24h retry cutoff. Recording `overdue24h` alone does not stop retries.
+
 ### Remaining gates
 
 - RETRY.2B: apply/review the additive Oracle 19c migration in homologation, demonstrate first timestamp persistence, non-overwrite, 404 continuity, 204 delivery, and restart behavior; never touch native Keycloak tables.
-- RETRY.2C: real operational alerting after 30 minutes, safe audited replay/reconciliation capability, and then the approved 24-hour stop; define status/reason naming and avoid creating irreversible failures.
+- RETRY.2C: test the new read-only overdue monitor on Oracle 19c, configure and verify an actual operator notification channel; implement safe audited replay/reconciliation, then the approved 24-hour stop. Define status/reason naming and avoid creating irreversible failures.
 - RETRY.2D: unit and Oracle 19c integration tests covering 408/429/503, network outage, late recovery, long backoff, expiry, repeated event acknowledgement, permission checks, and restart. Preserve the existing HTTP 404, OIDC and MFA behavior.
 - Keep PR #2 draft, `main` untouched and production activation blocked until the required release gates pass.
