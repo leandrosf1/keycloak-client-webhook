@@ -280,6 +280,18 @@ Watch for the new warning `ownership changed` and compare it with the receiver's
 - **Result: SQL eligibility logic PASS only.** This does **not** evidence the actual scheduled alert job, delivery channel, deduplication, reliable restart, authorization, recipient, audit logs, escalation or any 30-minute alert in operation. The monitoring implementation is still PENDING.
 - Production blocking items still include operational alerting, authorized/audited failed-event recovery/reconciliation, enforced 24h retry window (only after safe recovery exists), and single-node release/regression gates. Multi-node HA remains deferred to canonical issuer/load-balancer stage by owner decision.
 
+### ADMIN-UI.2A — protected REST endpoints (code; Admin Console tabs not yet available)
+
+- [x] `AdminRealmResourceProviderFactory` registered as `client-webhook-admin` without changing the current `Clients Webhook` `UiPageProvider` or theme.
+- [x] `GET /admin/realms/{realm}/client-webhook-admin/recipients` requires `view-realm` and returns recipient addresses **only from that realm**.
+- [x] `PUT /admin/realms/{realm}/client-webhook-admin/recipients` requires `manage-realm`, validates 0..10 recipients atomically, and calls Keycloak `AdminEventBuilder` with custom resource `CLIENT_WEBHOOK_ALERT_RECIPIENTS` and changed **counts only**. No email addresses/CPF/JWT in the recorded event representation.
+- [x] Unit test code covers denied read/write, read-only administrator, input validation, authorized write, unrelated realm isolation, and address-free audit counter contract. **CI on the final code must PASS before treating this as a completed code gate.**
+- [ ] **RUN IN HOMOLOGATION**: install the reviewed JAR with a safe backup and on **Windows 1 only**, then verify GET `200`, PUT `204`, invalid `400`, unauthorized/cross-realm `403`, `Cache-Control: no-store`, and the actual persisted admin event (enable admin-event storage if necessary).
+- [ ] Confirm that no master administrator lookup occurs and a user with only `view-realm` cannot update recipients. Check GET response/realm attribute after restart, and that an authenticated administrator of an unrelated realm cannot read another realm's recipient list.
+- [ ] Verify no native login/MFA/OIDC/role administration regression, no Outbox schema changes and no webhook dispatch caused by updating recipients. The implementation currently never sends email.
+- [ ] **Two actual tabs in the existing custom menu remain UNIMPLEMENTED.** `UiTabProvider` is not equivalent to a dashboard tab in a custom declarative page. Keep the requested navigation design and evaluate a compatible custom Admin Console extension/theme separately before shipping.
+- [ ] Do not deploy to production, merge PR #2 or enable any notification/replay just because these endpoint unit tests pass.
+
 ### ADMIN-ALERTS.1 — per-realm multiple email recipient storage (backend foundation)
 
 **Feature-branch code only; no screen, REST endpoint, SMTP sending or notification activation.** Requirement approved by owner: keep a single `Clients Webhook` menu and eventually two internal tabs (`Webhooks` and `Monitoramento e Administração`); support multiple explicitly configured operational-alert emails **per realm**, no automated master admin lookup.
