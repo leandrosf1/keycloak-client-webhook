@@ -153,8 +153,14 @@ public final class OracleClientWebhookOutboxStore implements ClientWebhookOutbox
         if (delay < 0 || delay > 86400) throw new IllegalArgumentException("Invalid retry delay");
         String safe = reason == null ? "UNKNOWN" : reason.replaceAll("[^A-Z0-9_]", "_");
         if (safe.length() > 100) safe = safe.substring(0, 100);
+        // Capture the first transient failure in the SAME fenced transaction as
+        // PENDING. Never reset it on a 404, terminal result or successful delivery.
+        boolean transientRetry = "PENDING".equals(status)
+                && ClientWebhookOutboxRetryPolicy.isTransientRetryReason(reason);
         return em(session).createNativeQuery("UPDATE " + TABLE + " SET STATUS=:status,"
                 + "LOCK_OWNER=NULL,LOCK_UNTIL=NULL,UPDATED_AT=SYSTIMESTAMP,"
+                + "TRANSIENT_FIRST_AT=CASE WHEN :transient=1 THEN "
+                + "COALESCE(TRANSIENT_FIRST_AT,SYSTIMESTAMP) ELSE TRANSIENT_FIRST_AT END,"
                 + "NEXT_ATTEMPT_AT=CASE WHEN :is404=1 THEN "
                 + "LEAST(SYSTIMESTAMP+NUMTODSINTERVAL(:delay,'SECOND'),"
                 + "COALESCE(HTTP_404_FIRST_AT,SYSTIMESTAMP)"
@@ -173,6 +179,7 @@ public final class OracleClientWebhookOutboxStore implements ClientWebhookOutbox
                 .setParameter("status", status).setParameter("delay", delay)
                 .setParameter("http", http == null ? 0 : http)
                 .setParameter("reason", safe)
+                .setParameter("transient", transientRetry ? 1 : 0)
                 .setParameter("is404", "RETRYABLE_HTTP_404".equals(reason) ? 1 : 0)
                 .setParameter("terminal404", "HTTP_404_RETRY_EXHAUSTED".equals(reason) ? 1 : 0)
                 .setParameter("windowSeconds", HTTP_404_WINDOW_SECONDS)
