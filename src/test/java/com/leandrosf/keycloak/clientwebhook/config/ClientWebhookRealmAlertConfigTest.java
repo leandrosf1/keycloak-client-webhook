@@ -30,6 +30,7 @@ class ClientWebhookRealmAlertConfigTest {
     void rejectsInjectionMalformedAddressesAndExcessiveRecipients() {
         for (String invalid : Arrays.asList(
                 "admin@exemplo.gov.br\r\nBcc:alguem@fora.com",
+                "admin@exemplo.gov.br\n",
                 "sem-arroba", "admin@-exemplo.gov.br",
                 "admin@exemplo..gov.br", ".admin@exemplo.gov.br",
                 "admin..admin@exemplo.gov.br",
