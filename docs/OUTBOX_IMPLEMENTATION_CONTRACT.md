@@ -76,10 +76,11 @@ Neither policy should be silently assumed for production. Native LOGIN/MFA event
 - Operator-initiated replay requires authorization, durable audit metadata (actor, timestamp, reason, prior status, event ID), atomic ownership checks, and business-side idempotency plus temporal validity. Manually rewriting Outbox `STATUS`, `ATTEMPT_COUNT`, `LOCK_OWNER` or `NEXT_ATTEMPT_AT` is not an acceptable recovery mechanism.
 - Multi-node issuer / canonical hostname / load balancer remains deferred separately; validate this policy first under the currently supported **single active Keycloak worker**.
 
-### Microstage RETRY.2A — code committed; deployment pending CI and Oracle homologation
+### Microstage RETRY.2A — CI PASS; Oracle homologation still pending
 
 - `ClientWebhookOutboxRetryPolicy.transientDelaySeconds()` caps the existing delay schedule at 900 seconds. `ClientWebhookOutboxWorker.markRetry()` uses it for transient retry reasons and continues using the original `delaySeconds()` for `RETRYABLE_HTTP_404`.
 - Unit tests cover initial timing, very long outages, 1/3/5 attempts per cycle, and unchanged 404 backoff. The retry cap introduces **no database schema change**.
+- **GitHub Actions PASS**, run `50059532754` for commit `ffaf20127c147f9f26a1208469635c5e2b1a208a`: both `Keycloak 26.7.4 / Java 21` and `Keycloak 26.8.2 / Java 21` jobs finished successfully. This validates compilation/unit checks only; no Oracle runtime homologation or server deployment has been performed.
 - **Only future computed retry delays are capped.** `PENDING` events with an already persisted `NEXT_ATTEMPT_AT` beyond 15 minutes are not automatically advanced by RETRY.2A; changing old rows would require an explicitly designed, audited data operation.
 - RETRY.2A does not implement the 30-minute alert or 24-hour stop, and 503 retries remain unbounded in *total duration* until later stages are finished. Do not mark all of RETRY.2 as PASS.
 
