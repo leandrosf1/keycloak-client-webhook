@@ -26,7 +26,9 @@ public final class ClientWebhookAlertRecipients {
         }
         Set<String> normalized = new LinkedHashSet<>();
         for (String raw : addresses) {
-            if (raw == null) throw new IllegalArgumentException("Invalid alert recipient");
+            if (raw == null || raw.indexOf('\r') >= 0 || raw.indexOf('\n') >= 0) {
+                throw new IllegalArgumentException("Invalid alert recipient");
+            }
             String email = raw.trim().toLowerCase(Locale.ROOT);
             if (!valid(email)) throw new IllegalArgumentException("Invalid alert recipient");
             normalized.add(email);
