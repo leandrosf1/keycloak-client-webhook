@@ -64,37 +64,44 @@ public final class ClientWebhookAdminRestResource {
     @Path("recipients")
     @Produces(MediaType.APPLICATION_JSON)
     public Response getRecipients() {
-        auth.realm().requireViewRealm();
-        return Response.ok(new RecipientsSettings(
-                        ClientWebhookRealmAlertConfigRepository.findRecipients(realm)))
+        return Response.ok(readRecipientSettings())
                 .header("Cache-Control", "no-store")
                 .build();
+    }
+
+    /** Authorization and storage separated so the JAX-RS adapter remains testable
+     * without a running Keycloak / RESTEasy container. */
+    RecipientsSettings readRecipientSettings() {
+        auth.realm().requireViewRealm();
+        return new RecipientsSettings(
+                ClientWebhookRealmAlertConfigRepository.findRecipients(realm));
     }
 
     @PUT
     @Path("recipients")
     @Consumes(MediaType.APPLICATION_JSON)
     public Response updateRecipients(RecipientsSettings request) {
-        auth.realm().requireManageRealm();
-        if (request == null || request.recipients() == null) {
-            throw new BadRequestException("Recipient list is required");
-        }
-
-        final List<String> normalized;
         try {
-            normalized = ClientWebhookAlertRecipients.normalize(request.recipients());
+            applyRecipientSettings(request);
         } catch (IllegalArgumentException ex) {
             throw new BadRequestException("Invalid alert recipient configuration");
         }
+        return Response.noContent().header("Cache-Control", "no-store").build();
+    }
+
+    void applyRecipientSettings(RecipientsSettings request) {
+        auth.realm().requireManageRealm();
+        if (request == null || request.recipients() == null) {
+            throw new IllegalArgumentException("Recipient list is required");
+        }
 
         // Fully validate and read previous state before writing anything.
+        List<String> normalized = ClientWebhookAlertRecipients.normalize(request.recipients());
         List<String> previous = ClientWebhookRealmAlertConfigRepository.findRecipients(realm);
         ClientWebhookRealmAlertConfigRepository.saveRecipients(realm, normalized);
 
         // Keycloak's event storage must be enabled and validated in homologation.
         // Record only non-sensitive before/after counts, never the actual addresses.
         auditChange.accept(previous.size(), normalized.size());
-
-        return Response.noContent().header("Cache-Control", "no-store").build();
     }
 }
