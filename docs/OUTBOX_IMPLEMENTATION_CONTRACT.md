@@ -63,15 +63,29 @@ Neither policy should be silently assumed for production. Native LOGIN/MFA event
 - Measure SQL load and maintain retention, monitoring and alerting for `FAILED`/`PENDING` events.
 - Only merge into `main` after review, passing tests and explicit approval. JAR installation and production activation are separate decisions.
 
-## Proposed OUTBOX-RETRY.2: bounded backoff for transient failures (decision pending)
+## Approved OUTBOX-RETRY.2: transient-failure resilience — staged implementation
 
-**Status: DESIGN PROPOSAL ONLY; NOT APPROVED / NOT IMPLEMENTED.** Following the 2026-12-17 single-node IDP-01.2 PASS, the sender correctly transitioned from HTTP 503/PENDING after receiver commit to HTTP 204/DELIVERED for the same logical event. The current retry policy for HTTP 408, 429, 5xx and transport exceptions remains unlimited in total duration, and backoff can reach 24 hours between attempts.
+**Owner approval: 2026-12-17. Status: POLICY APPROVED / IMPLEMENTATION PARTIAL / NOT HOMOLOGATED.** The owner approved the following policy after the single-node IDP-01.2 PASS. The policy must **not** be advertised as fully implemented until the persistence, monitoring, audited replay and Oracle homologation gates pass.
 
-Proposed policy for review:
-- Preserve auto-retry of transient 408/429/5xx and network errors, treating them distinctly from the already approved bounded HTTP 404 path and terminal authorization/configuration errors (400/401/403).
-- Keep per-cycle attempts setting (default 3); initial delays remain 15s, 30s, 5m. Cap later delays at **15 minutes** to prevent an event from remaining unnecessarily dormant after receiver recovery. Preserve event ID and fresh JWT generation.
-- A **30-minute pending-age warning** should be emitted/monitored operationally, with owner-defined alert routing; this must not be represented as an existing notification capability.
-- Candidate **24-hour automatic retry window**, measured from the *first transient failure*, followed by a terminal state with specific reason **only after** an audited requeue/reconciliation capability and alerting are implemented and homologated. No silent loss of pending security revocations is acceptable.
-- Require stable event IDs, receiver durable idempotency, no post-commit duplicate effects, and replay handling that respects newer access state. A manual SQL UPDATE on `STATUS`, `ATTEMPT_COUNT`, `LOCK_OWNER` or `NEXT_ATTEMPT_AT` is **not** an accepted operator procedure.
-- Test recovery when receiver comes back after multiple cycles, maximum backoff, stop-condition semantics, alerts, and authorized audited requeue. Retain the current working code until the owner approves product policy; do not modify provider classes or Oracle schema during the policy discussion.
+### Approved behavior
 
+- HTTP `408`, `429`, `5xx` and transport failures (timeouts/connection errors) remain automatically retryable. Preserve the same durable `EVENT_ID`, with fresh signed JWT temporal claims for each attempt, and the existing ownership/attempt fencing.
+- Keep the configurable per-cycle attempt count (default 3). Preserve initial retry delays (15 seconds after attempt 1, 30 seconds after attempt 2, 5 minutes after attempt 3). **Cap subsequent *transient* retry backoff at 15 minutes**. HTTP 404 retains its independent approved 3-cycle / 30-minute policy. HTTP 400/401/403 remain terminal.
+- **Alert after 30 minutes since the first transient delivery failure.** Define destination/operator ownership, repeat-notification and suppression semantics before implementing alerts; a log line alone must not be represented as a functioning alerting channel. Persist the first-failure timestamp for reliable restarts.
+- **Automatic transient retry window of 24 hours since the first transient delivery failure.** Once the window expires, transition to a specific review/failure state only when a secure, **audited requeue/reconciliation flow and operational alerts are already implemented and homologated**. Do not silently abandon security-related role revocations or retrofit a terminal limit before safe recovery exists.
+- Operator-initiated replay requires authorization, durable audit metadata (actor, timestamp, reason, prior status, event ID), atomic ownership checks, and business-side idempotency plus temporal validity. Manually rewriting Outbox `STATUS`, `ATTEMPT_COUNT`, `LOCK_OWNER` or `NEXT_ATTEMPT_AT` is not an acceptable recovery mechanism.
+- Multi-node issuer / canonical hostname / load balancer remains deferred separately; validate this policy first under the currently supported **single active Keycloak worker**.
+
+### Microstage RETRY.2A — code committed; deployment pending CI and Oracle homologation
+
+- `ClientWebhookOutboxRetryPolicy.transientDelaySeconds()` caps the existing delay schedule at 900 seconds. `ClientWebhookOutboxWorker.markRetry()` uses it for transient retry reasons and continues using the original `delaySeconds()` for `RETRYABLE_HTTP_404`.
+- Unit tests cover initial timing, very long outages, 1/3/5 attempts per cycle, and unchanged 404 backoff. The retry cap introduces **no database schema change**.
+- **Only future computed retry delays are capped.** `PENDING` events with an already persisted `NEXT_ATTEMPT_AT` beyond 15 minutes are not automatically advanced by RETRY.2A; changing old rows would require an explicitly designed, audited data operation.
+- RETRY.2A does not implement the 30-minute alert or 24-hour stop, and 503 retries remain unbounded in *total duration* until later stages are finished. Do not mark all of RETRY.2 as PASS.
+
+### Remaining gates
+
+- RETRY.2B: manually applied additive Oracle 19c migration and a clearly defined persisted timestamp for first transient failure; validate reset/continuity semantics across 404/503/2xx and restart, without changing native Keycloak tables.
+- RETRY.2C: real operational alerting after 30 minutes, safe audited replay/reconciliation capability, and then the approved 24-hour stop; define status/reason naming and avoid creating irreversible failures.
+- RETRY.2D: unit and Oracle 19c integration tests covering 408/429/503, network outage, late recovery, long backoff, expiry, repeated event acknowledgement, permission checks, and restart. Preserve the existing HTTP 404, OIDC and MFA behavior.
+- Keep PR #2 draft, `main` untouched and production activation blocked until the required release gates pass.
