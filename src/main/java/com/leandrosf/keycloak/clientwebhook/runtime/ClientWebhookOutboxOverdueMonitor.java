@@ -84,12 +84,8 @@ final class ClientWebhookOutboxOverdueMonitor implements AutoCloseable {
             return;
         }
 
-        boolean firstDetection = !previouslyOverdue;
-        boolean twentyFourHourEscalation = snapshot.overdue24Hours() > previous24hCount;
-        boolean repeatDue = lastWarningNanos == Long.MIN_VALUE
-                || nowNanos - lastWarningNanos >= WARN_INTERVAL_NANOS;
-
-        if (firstDetection || twentyFourHourEscalation || repeatDue) {
+        if (warningRequired(snapshot, previouslyOverdue, previous24hCount,
+                lastWarningNanos, nowNanos)) {
             LOG.warnf("OUTBOX_OVERDUE_TRANSIENT_30M detection_only=true "
                             + "overdue30m=%d overdue24h=%d "
                             + "operator_notification=NOT_CONFIGURED",
@@ -98,6 +94,16 @@ final class ClientWebhookOutboxOverdueMonitor implements AutoCloseable {
         }
         previouslyOverdue = true;
         previous24hCount = snapshot.overdue24Hours();
+    }
+
+    /** Pure alert emission policy: first observation, 24h escalation, or 30m reminder. */
+    static boolean warningRequired(ClientWebhookOutboxStore.OverdueSnapshot snapshot,
+                                   boolean previouslyOverdue, long previous24hCount,
+                                   long lastWarningNanos, long nowNanos) {
+        return snapshot.overdue30Minutes() > 0 && (!previouslyOverdue
+                || snapshot.overdue24Hours() > previous24hCount
+                || lastWarningNanos == Long.MIN_VALUE
+                || nowNanos - lastWarningNanos >= WARN_INTERVAL_NANOS);
     }
 
     @Override
