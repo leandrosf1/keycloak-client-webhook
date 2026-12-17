@@ -62,3 +62,16 @@ Neither policy should be silently assumed for production. Native LOGIN/MFA event
 - Test with a dedicated Oracle homologation database; no production credentials or private certificates in GitHub/CI.
 - Measure SQL load and maintain retention, monitoring and alerting for `FAILED`/`PENDING` events.
 - Only merge into `main` after review, passing tests and explicit approval. JAR installation and production activation are separate decisions.
+
+## Proposed OUTBOX-RETRY.2: bounded backoff for transient failures (decision pending)
+
+**Status: DESIGN PROPOSAL ONLY; NOT APPROVED / NOT IMPLEMENTED.** Following the 2026-12-17 single-node IDP-01.2 PASS, the sender correctly transitioned from HTTP 503/PENDING after receiver commit to HTTP 204/DELIVERED for the same logical event. The current retry policy for HTTP 408, 429, 5xx and transport exceptions remains unlimited in total duration, and backoff can reach 24 hours between attempts.
+
+Proposed policy for review:
+- Preserve auto-retry of transient 408/429/5xx and network errors, treating them distinctly from the already approved bounded HTTP 404 path and terminal authorization/configuration errors (400/401/403).
+- Keep per-cycle attempts setting (default 3); initial delays remain 15s, 30s, 5m. Cap later delays at **15 minutes** to prevent an event from remaining unnecessarily dormant after receiver recovery. Preserve event ID and fresh JWT generation.
+- A **30-minute pending-age warning** should be emitted/monitored operationally, with owner-defined alert routing; this must not be represented as an existing notification capability.
+- Candidate **24-hour automatic retry window**, measured from the *first transient failure*, followed by a terminal state with specific reason **only after** an audited requeue/reconciliation capability and alerting are implemented and homologated. No silent loss of pending security revocations is acceptable.
+- Require stable event IDs, receiver durable idempotency, no post-commit duplicate effects, and replay handling that respects newer access state. A manual SQL UPDATE on `STATUS`, `ATTEMPT_COUNT`, `LOCK_OWNER` or `NEXT_ATTEMPT_AT` is **not** an accepted operator procedure.
+- Test recovery when receiver comes back after multiple cycles, maximum backoff, stop-condition semantics, alerts, and authorized audited requeue. Retain the current working code until the owner approves product policy; do not modify provider classes or Oracle schema during the policy discussion.
+
