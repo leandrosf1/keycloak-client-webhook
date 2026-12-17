@@ -291,6 +291,9 @@ After DBA migration and installing the reviewed build on **Windows 1 only**, wit
 
 **RETRY.2B.2 — PASS (operator-reported, 2026-12-17):** The Keycloak Oracle Outbox returned PENDING / HTTP 503 on the first simulated failed acknowledgement and DELIVERED / HTTP 204 on the next retry. The `TRANSIENT_FIRST_AT` timestamp remained exactly `17/12/2026 10:45:03.928 -03:00` across both snapshots. This validates first-transient-failure timestamp persistence through successful acknowledgement in the current single-node homologation topology. No user-provided EVENT_ID/full SQL row snapshot for this case; sequential repeated 503, mixed 503/404, process restart, timeout, and alert/replay tests remain pending.
 
+
+**RETRY.2B.3 attempted, NOT PASSED (operator-reported, 2026-12-17):** Removing/stopping the eSegTrab application in the current environment causes the fronting infrastructure to respond HTTP `404` instead of `503` or a connection exception. The attempt therefore exercises the separate bounded HTTP 404 policy, not the transient 503/transport-failure timestamp path. No claim is made about `TRANSIENT_FIRST_AT` from this attempt. Restore receiver availability and inspect any existing 404 Outbox event read-only before proceeding; do not manually rewrite status/attempt/locks. Next controlled homologation case: test-only receiver deliberately returns HTTP 503 on the first two authenticated POST calls **after the business transaction commits**, then 204 on the third; observe first timestamp preservation across 503/503/204. Disable the injection afterwards.
+
 Suggested read-only snapshot for each phase:
 
 ```sql
