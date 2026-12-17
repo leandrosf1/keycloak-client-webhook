@@ -259,6 +259,15 @@ Watch for the new warning `ownership changed` and compare it with the receiver's
 - **Before additional single-node testing**: restore eSegTrab with no injected sleep/locks, configure the intended issuer, reconcile the pending 503 event read-only, and record whether the receiver returns 204 on an authenticated, previously processed `EVENT_ID`. Do not manually edit Outbox rows. The 503 retry policy is currently unbounded and requires a separate bounded retry/alerting decision before production.
 - Prioritize subsequent **single-node** release gates: duplicate `EVENT_ID` acknowledgment/idempotency; explicit HTTP 401/403/408/429/503 and connection-failure behavior; retention/monitoring; transaction rollback/availability policy; disable/uninstall regression. Preserve PR #2 as draft, `main` unchanged, and production blocked until remaining core gates are satisfied.
 
+### IDP-01 single-node baseline PASS — operator-reported, 2026-12-17
+
+- Environment reset to **Windows 1 only**; Windows 2 stopped, receiver eSegTrab enabled without artificial delay, configured to validate the issuer from Windows 1, test user active and no pre-existing pending events reported.
+- The operator revoked the test client's role. The Keycloak webhook was delivered and the test user's access was closed. In eSegTrab, `kc_webhook_evento` showed `ENCERRADO`; the Keycloak Oracle Outbox showed `DELIVERED` with HTTP `204`.
+- **Result: PASS for single-node normal delivery / clean baseline.** No SQL row snapshot was provided for attempt count, cycle count, lock fields or receiver de-duplication count; do not infer those beyond the operator's statement.
+- **Next test IDP-01.2 (pending):** simulate precisely one HTTP `503` **after durable receiver commit** for a dedicated homologation event, without artificially delaying the servlet. The sender should schedule `PENDING`, then retry the **same EVENT_ID**; receiver must recognize the already completed event and acknowledge with `204` without another business-side closure. Expected end-state `DELIVERED` and HTTP `204`. Only use an explicitly gated test-only failure mechanism, and never simulate the `503` before the receiver transaction's commit.
+- A false 503 before commit, or an exception that rolls back the receiver transaction, would not test lost acknowledgment. If the servlet owns no explicit commit, inspect its service/DAO transaction boundary before injection.
+- Keep scope single-node until future canonical issuer / load balancer debt is addressed. No production approval or merge implied.
+
 ## SQL schema consistency preflight (required before enabling)
 
 The initial table and database service must match the Oracle adapter. In this homologation environment the operator confirmed that all 21 expected columns exist, and one delivery completed. **Every new environment must independently verify schema and database-service alignment before activation.** A Maven build does not validate SQL table structure.
